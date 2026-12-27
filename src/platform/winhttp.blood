@@ -1,0 +1,412 @@
+namespace fu_waudios.winhttp
+
+/// Typed failure categories for one model download attempt.
+@derive(Copy, Eq)
+pub enum TransferError {
+    Cancelled
+    Network
+    InvalidResponse
+    WriteFailed
+}
+
+/// Progress and cooperative cancellation for one download.
+///
+/// `keep_going` is called with the bytes written so far and the pinned total before network work
+/// and after every written block. Returning `false` cancels the transfer.
+pub service Progress {
+    fn keep_going(received: u64, total: u64) -> bool;
+}
+
+/// Minimal synchronous WinHTTP surface used by `transfer`.
+@target(os: "windows")
+pub shareable extern service WinHttp {
+    fn open(@ptr agent: [u16], access_type: u32, proxy: u64, bypass: u64, flags: u32) -> u64 = "WinHttpOpen";
+    fn set_timeouts(session: u64, resolve: i32, connect_timeout: i32, send: i32, receive: i32) -> i32 = "WinHttpSetTimeouts";
+    fn set_option(handle: u64, option: u32, @ptr value: [u32], len: u32) -> i32 = "WinHttpSetOption";
+    fn connect(session: u64, @ptr host: [u16], port: u16, reserved: u32) -> u64 = "WinHttpConnect";
+    fn open_request(connect: u64, @ptr verb: [u16], @ptr target: [u16], version: u64, referrer: u64, accept_types: u64, flags: u32) -> u64 = "WinHttpOpenRequest";
+    fn send_request(request: u64, headers: u64, headers_len: u32, optional: u64, optional_len: u32, total_len: u32, context: u64) -> i32 = "WinHttpSendRequest";
+    fn receive_response(request: u64, reserved: u64) -> i32 = "WinHttpReceiveResponse";
+    fn query_headers(request: u64, info_level: u32, name: u64, @ptr mut buffer: [u8], mut length: u32, index: u64) -> i32 = "WinHttpQueryHeaders";
+    fn read_data(request: u64, @ptr mut buffer: [u8], to_read: u32, mut read: u32) -> i32 = "WinHttpReadData";
+    fn close_handle(handle: u64) -> i32 = "WinHttpCloseHandle";
+}
+
+priv const MAX_BLOCK_BYTES: u64 = 65_536
+priv const MAX_REDIRECTS: u64 = 5
+priv const HTTPS_PORT: u16 = 443
+priv const TIMEOUT_MS: i32 = 30_000
+priv const WINHTTP_ACCESS_TYPE_NO_PROXY: u32 = 1
+priv const WINHTTP_FLAG_SECURE: u32 = 0x0080_0000
+priv const WINHTTP_OPTION_DISABLE_FEATURE: u32 = 63
+priv const WINHTTP_DISABLE_ALL: u32 = 7
+priv const WINHTTP_QUERY_STATUS_CODE: u32 = 19
+priv const WINHTTP_QUERY_FLAG_NUMBER: u32 = 0x2000_0000
+priv const WINHTTP_QUERY_LOCATION: u32 = 33
+
+/// Downloads one pinned model body into `sink` using a synchronous WinHTTP GET.
+///
+/// The input URL comes only from `model.url()`; redirects are validated and capped at five hops.
+/// Cookies, credentials, proxies and automatic redirects are disabled. Only HTTPS port 443 is used.
+/// All writes go through `Fs.write_all`; `sink` is neither consumed nor closed. The caller checks
+/// progress and owns publication of the atomic file.
+pub fn transfer(model: fu_waudios.models.Model, sink: std.os.Fd) -> Result<(), TransferError> needs { WinHttp, Progress, std.sys.Fs } {
+    let total = model.size()
+    if !Progress.keep_going(0, total) {
+        return .Err(.Cancelled)
+    }
+    let initial = match parse_initial_url(model.url()) {
+        .Some(value) => value
+        .None => return .Err(.InvalidResponse)
+    }
+    let agent = std.sys.utf8_to_utf16_nul("fu-waudios")
+    let session = WinHttp.open(agent, WINHTTP_ACCESS_TYPE_NO_PROXY, 0, 0, 0)
+    if session == 0 {
+        return .Err(.Network)
+    }
+    defer close_handle(session)
+    if WinHttp.set_timeouts(session, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS) == 0 {
+        return .Err(.Network)
+    }
+    loop (redirects: u64 = 0, current: ParsedUrl = initial) {
+        match perform_hop(session, current, total, sink) {
+            .Ok(.Done) => return .Ok(()),
+            .Ok(.Redirect(location)) => {
+                if !can_follow_redirect(redirects) {
+                    return .Err(.InvalidResponse)
+                }
+                let next = match resolve_location(current, location) {
+                    .Some(value) => value
+                    .None => return .Err(.InvalidResponse)
+                }
+                continue(redirects + 1, next)
+            }
+            .Err(error) => return .Err(error),
+        }
+    }
+}
+
+@derive(Copy, Eq)
+priv enum Host {
+    HuggingFace
+    CasBridge
+    CdnLfsHuggingFace
+    CdnLfsHf
+    CdnLfsUs1Hf
+}
+
+priv fn Host.text(host: Host) -> str {
+    match host {
+        .HuggingFace => "huggingface.co"
+        .CasBridge => "cas-bridge.xethub.hf.co"
+        .CdnLfsHuggingFace => "cdn-lfs.huggingface.co"
+        .CdnLfsHf => "cdn-lfs.hf.co"
+        .CdnLfsUs1Hf => "cdn-lfs-us-1.hf.co"
+    }
+}
+
+@derive(Copy, Eq)
+priv enum StatusClass {
+    Success
+    Redirect
+    Reject
+}
+
+priv enum HopResult {
+    Done
+    Redirect(str)
+}
+
+priv struct ParsedUrl {
+    host: Host
+    target: str
+}
+
+priv fn close_handle(handle: u64) needs { WinHttp } {
+    if handle != 0 {
+        let _ = WinHttp.close_handle(handle)
+    }
+}
+
+priv fn perform_hop(session: u64, current: ParsedUrl, total: u64, sink: std.os.Fd) -> Result<HopResult, TransferError> needs { WinHttp, Progress, std.sys.Fs } {
+    if !Progress.keep_going(0, total) { return .Err(.Cancelled) }
+    let host_wide = std.sys.utf8_to_utf16_nul(current.host.text())
+    let target_wide = std.sys.utf8_to_utf16_nul(current.target)
+    let verb_wide = std.sys.utf8_to_utf16_nul("GET")
+    let connect = WinHttp.connect(session, host_wide, HTTPS_PORT, 0)
+    if connect == 0 {
+        return .Err(.Network)
+    }
+    defer close_handle(connect)
+    let request = WinHttp.open_request(connect, verb_wide, target_wide, 0, 0, 0, WINHTTP_FLAG_SECURE)
+    if request == 0 {
+        return .Err(.Network)
+    }
+    defer close_handle(request)
+    // WINHTTP_OPTION_DISABLE_FEATURE is request-scoped, including redirected requests.
+    let options: [u32; 1] = [WINHTTP_DISABLE_ALL]
+    if WinHttp.set_option(request, WINHTTP_OPTION_DISABLE_FEATURE, options, 4) == 0 {
+        return .Err(.Network)
+    }
+    if WinHttp.send_request(request, 0, 0, 0, 0, 0, 0) == 0 {
+        return .Err(.Network)
+    }
+    if WinHttp.receive_response(request, 0) == 0 {
+        return .Err(.Network)
+    }
+    let status_bytes: [u8; 4] = [0; 4]
+    let status_len: u32 = 4
+    if WinHttp.query_headers(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, 0, mut status_bytes, mut status_len, 0) == 0 {
+        return .Err(.Network)
+    }
+    if status_len != 4 {
+        return .Err(.InvalidResponse)
+    }
+    let status = status_value(status_bytes)
+    match classify_status(status) {
+        .Success => {
+            download_body(request, total, sink)?
+            .Ok(.Done)
+        }
+        .Redirect => {
+            let location = query_location(request)?
+            .Ok(.Redirect(location))
+        }
+        .Reject => .Err(.InvalidResponse),
+    }
+}
+
+priv fn download_body(request: u64, total: u64, sink: std.os.Fd) -> Result<(), TransferError> needs { WinHttp, Progress, std.sys.Fs } {
+    let buffer: [u8; 65_536] = [0; 65_536]
+    let received: u64 = 0
+    while !complete(received, total) {
+        let want = block_len(received, total)
+        if want == 0 || want > MAX_BLOCK_BYTES {
+            return .Err(.InvalidResponse)
+        }
+        let got: u32 = 0
+        if WinHttp.read_data(request, mut buffer, want.to_u32(), mut got) == 0 {
+            return .Err(.Network)
+        }
+        let n = got.to_u64()
+        if !chunk_accepted(n, want) {
+            return .Err(.InvalidResponse)
+        }
+        std.sys.Fs.write_all(sink, buffer[0..n]) catch {
+            std.sys.IoError { .. } => return .Err(.WriteFailed)
+        }
+        received += n
+        if !Progress.keep_going(received, total) {
+            return .Err(.Cancelled)
+        }
+    }
+    // The pinned number of bytes is not sufficient: the body must end here.
+    let extra: u32 = 0
+    if WinHttp.read_data(request, mut buffer, 1, mut extra) == 0 {
+        return .Err(.Network)
+    }
+    if extra != 0 { return .Err(.InvalidResponse) }
+    .Ok(())
+}
+
+priv fn query_location(request: u64) -> Result<str, TransferError> needs { WinHttp } {
+    let buffer: [u8; 8192] = [0; 8192]
+    let length: u32 = 8192
+    if WinHttp.query_headers(request, WINHTTP_QUERY_LOCATION, 0, mut buffer, mut length, 0) == 0 {
+        return .Err(.InvalidResponse)
+    }
+    decode_location(buffer, length)
+}
+
+priv fn decode_location(buffer: [u8; 8192], length: u32) -> Result<str, TransferError> {
+    // On success WinHttpQueryHeaders excludes the UTF-16 terminator from length.
+    // A NUL inside the reported bytes is therefore part of an invalid header.
+    let bytes = length.to_u64()
+    if bytes == 0 || bytes > 8192 || bytes % 2 != 0 {
+        return .Err(.InvalidResponse)
+    }
+    let count = bytes / 2
+    let units: Vec<u16> = Vec.with_capacity(count)
+    for i in 0..count {
+        let unit = unit_at(buffer, i)
+        if unit == 0 { return .Err(.InvalidResponse) }
+        units.push(unit)
+    }
+    let location = std.sys.utf16_slice_to_utf8(units.view_of()) catch {
+        std.sys.Utf16Invalid { .. } => return .Err(.InvalidResponse)
+    }
+    .Ok(location)
+}
+
+priv fn unit_at(buffer: [u8; 8192], index: u64) -> u16 {
+    let lo = buffer[index * 2].to_u16()
+    let hi = buffer[index * 2 + 1].to_u16()
+    lo | (hi << 8)
+}
+
+priv fn status_value(buffer: [u8; 4]) -> u32 {
+    buffer[0].to_u32() | (buffer[1].to_u32() << 8) | (buffer[2].to_u32() << 16) | (buffer[3].to_u32() << 24)
+}
+
+priv fn parse_host(name: str) -> Option<Host> {
+    match name {
+        "huggingface.co" => .Some(.HuggingFace)
+        "cas-bridge.xethub.hf.co" => .Some(.CasBridge)
+        "cdn-lfs.huggingface.co" => .Some(.CdnLfsHuggingFace)
+        "cdn-lfs.hf.co" => .Some(.CdnLfsHf)
+        "cdn-lfs-us-1.hf.co" => .Some(.CdnLfsUs1Hf)
+        _ => .None,
+    }
+}
+
+priv fn parse_initial_url(url: str) -> Option<ParsedUrl> {
+    let parsed = match parse_https_url(url) {
+        .Some(value) => value
+        .None => return .None
+    }
+    if parsed.host != .HuggingFace {
+        return .None
+    }
+    let path_end = std.text.find_byte_in(parsed.target, 0, parsed.target.len(), '?')
+    if !model_path_shape(parsed.target, path_end) {
+        return .None
+    }
+    .Some(parsed)
+}
+
+priv fn parse_https_url(url: str) -> Option<ParsedUrl> {
+    if !printable_url_chars(url) {
+        return .None
+    }
+    if !url.starts_with("https://") {
+        return .None
+    }
+    let slash_at = std.text.find_byte_in(url, 8, url.len(), '/')
+    if slash_at == 8 || slash_at == url.len() {
+        return .None
+    }
+    let authority = url[8..slash_at]
+    let host = match parse_host(authority) {
+        .Some(value) => value
+        .None => return .None
+    }
+    let target: view str = url[slash_at..]
+    if !valid_target(target) {
+        return .None
+    }
+    .Some(ParsedUrl { host, target: target.to_owned() })
+}
+
+priv fn resolve_location(current: ParsedUrl, location: str) -> Option<ParsedUrl> {
+    if location.len() == 0 || !printable_url_chars(location) {
+        return .None
+    }
+    if location.starts_with("https://") {
+        return parse_https_url(location)
+    }
+    if location.starts_with("//") || !location.starts_with("/") {
+        return .None
+    }
+    if !valid_target(location) {
+        return .None
+    }
+    .Some(ParsedUrl { host: current.host, target: location.clone() })
+}
+
+priv fn printable_url_chars(text: str) -> bool {
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b < 0x21 || b > 0x7e {
+            return false
+        }
+        if b == '\\' || b == '#' {
+            return false
+        }
+    }
+    true
+}
+
+priv fn valid_target(target: str) -> bool {
+    if target.len() == 0 {
+        return false
+    }
+    let path_end = std.text.find_byte_in(target, 0, target.len(), '?')
+    if !valid_path_prefix(target, path_end) {
+        return false
+    }
+    if path_end < target.len() && path_end + 1 >= target.len() {
+        return false
+    }
+    true
+}
+
+priv fn valid_path_prefix(text: str, end: u64) -> bool {
+    if end < 2 {
+        return false
+    }
+    if text.byte(0) != '/' || text.byte(1) == '/' {
+        return false
+    }
+    let segment_start: u64 = 1
+    let i: u64 = 1
+    while i <= end {
+        if i == end || text.byte(i) == '/' {
+            let len = i - segment_start
+            if len == 0 && i < end {
+                return false
+            }
+            if len == 1 && text.byte(segment_start) == '.' {
+                return false
+            }
+            if len == 2 && text.byte(segment_start) == '.' && text.byte(segment_start + 1) == '.' {
+                return false
+            }
+            if i < end {
+                segment_start = i + 1
+            }
+        }
+        i += 1
+    }
+    true
+}
+
+priv fn model_path_shape(text: str, end: u64) -> bool {
+    let path: view str = text[0..end]
+    let parts = path.to_owned().split("/")
+    parts.len() == 6 && parts[0].is_empty() && parts[1] == "handy-computer" &&
+        !parts[2].is_empty() && parts[3] == "resolve" && !parts[4].is_empty() && !parts[5].is_empty()
+}
+
+priv fn classify_status(status: u32) -> StatusClass {
+    if status == 200 {
+        return .Success
+    }
+    if status == 301 || status == 302 || status == 303 || status == 307 || status == 308 {
+        return .Redirect
+    }
+    .Reject
+}
+
+priv fn can_follow_redirect(redirects: u64) -> bool {
+    redirects < MAX_REDIRECTS
+}
+
+priv fn block_len(received: u64, total: u64) -> u64 {
+    if received >= total {
+        return 0
+    }
+    let remaining = total - received
+    if remaining > MAX_BLOCK_BYTES {
+        MAX_BLOCK_BYTES
+    } else {
+        remaining
+    }
+}
+
+priv fn chunk_accepted(got: u64, want: u64) -> bool {
+    got > 0 && got <= want
+}
+
+priv fn complete(received: u64, total: u64) -> bool {
+    received == total
+}

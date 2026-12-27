@@ -1,0 +1,231 @@
+namespace fu_waudios.txt_writer
+
+/// Snapshot of one existing TXT target, bound to the exact destination path.
+pub struct Stamp {
+    pub path: str
+    pub dev: u64
+    pub inode: u64
+    pub inode_hi: u64
+    pub len: u64
+    pub modified: std.time.Timestamp
+    pub changed: std.time.Timestamp
+}
+
+/// Result of inspecting a target path with `lstat`.
+pub enum Target {
+    Missing
+    Existing(Stamp)
+    Unsafe
+}
+
+/// Explicit caller consent for replacing an existing target.
+pub enum Approval {
+    None
+    Replace(Stamp)
+}
+
+/// Pure publication decision.
+@derive(Copy, Eq)
+pub enum Action {
+    Create
+    Replace
+    Confirm
+    Refuse
+}
+
+/// Publication failures. No variant carries transcript text or paths.
+@derive(Copy, Eq)
+pub enum WriteError {
+    InvalidDestination
+    UnsafeDirectory
+    DirectoryFailed
+    UnsafeTarget
+    ConfirmationRequired
+    TargetAppeared
+    ReplacementUnavailable
+    CleanupPending
+    WriteFailed
+    PublishFailed
+}
+
+/// A cleanup failure after publication is not a reason to retry the write.
+@derive(Copy, Eq)
+pub enum Written {
+    Saved
+    SavedCleanupPending
+}
+
+/// Inspects `path` without following the final component.
+///
+/// `.Missing` only for `NotFound`. `.Existing` requires a regular file with reliable `dev`
+/// and `inode`/`inode_hi` identity and a single link, capturing length, modified and changed
+/// times. Links, missing identity fields and all other lstat errors are `.Unsafe`.
+pub fn inspect_target(path: str) -> Target needs { std.sys.Fs } {
+    match (try std.sys.Fs.lstat(path)) {
+        .Ok(st) if fu_waudios.integrity.regular_single_link(st) => {
+            .Existing(Stamp {
+                path: path.clone(),
+                dev: st.dev,
+                inode: st.inode,
+                inode_hi: st.inode_hi,
+                len: st.len,
+                modified: st.modified,
+                changed: st.changed,
+            })
+        }
+        .Err(error) if error.kind is .NotFound => .Missing
+        _ => .Unsafe
+    }
+}
+
+/// Pure consent validation for one destination and synthetic or inspected target snapshot.
+///
+/// `Create` requires a missing target and no stale replacement approval. `Replace` requires an
+/// existing target identical to an approved stamp bound to the same exact path. Any different,
+/// appeared, disappeared or unapproved target asks for `.Confirm`; invalid destinations and
+/// unsafe targets are `.Refuse`. A cancelled transcription is blocked by the writer type, which
+/// accepts only `Transcript`.
+pub fn decide(path: str, target: Target, approval: Approval) -> Action {
+    if !is_txt_destination(path) {
+        return .Refuse
+    }
+    match target {
+        .Unsafe => .Refuse
+        .Missing => match approval {
+            .None => .Create
+            .Replace(_) => .Confirm
+        }
+        .Existing(current) => match approval {
+            .None => .Confirm
+            .Replace(approved) => {
+                if same_stamp(current, approved, path) {
+                    .Replace
+                } else {
+                    .Confirm
+                }
+            }
+        }
+    }
+}
+
+/// Writes the exact UTF-8 bytes of `transcript` to a TXT destination inside `Transcripciones`.
+///
+/// Missing targets are published by creating a unique sibling temporary with `AtomicFile`,
+/// writing the bytes without BOM or added newline, revalidating directory and target, and
+/// publishing with a no-clobber hard link. This requires a filesystem supporting hard links.
+/// Directory and staging identity checks are snapshots, not a lock against directory swaps.
+/// Existing targets require an approved exact snapshot; because the standard library exposes no
+/// atomic identity-conditional replacement primitive, replacement fails closed with
+/// `.ReplacementUnavailable` and leaves the previous file untouched.
+pub fn write(path: str, transcript: fu_waudios.transcription.Transcript, approval: Approval) -> Result<Written, WriteError> needs { std.sys.Fs } {
+    if !is_txt_destination(path) {
+        return .Err(.InvalidDestination)
+    }
+    let parent = std.path.parent_in(.Windows, path) catch {
+        std.NotFound {} => return .Err(.InvalidDestination)
+    }
+    let directory = fu_waudios.directories.inspect(parent)
+    let target: Target = match directory {
+        .Ready => inspect_target(path)
+        .Missing => .Missing
+        .Unsafe => return .Err(.UnsafeDirectory)
+    }
+    match decide(path, target, approval) {
+        .Refuse => return .Err(.UnsafeTarget)
+        .Confirm => return .Err(.ConfirmationRequired)
+        .Replace => return .Err(.ReplacementUnavailable)
+        .Create => {}
+    }
+    if directory == .Missing {
+        fu_waudios.directories.ensure_directory(parent).map_err { move error =>
+            match error {
+                .Unsafe => WriteError.UnsafeDirectory
+                .CreateFailed => WriteError.DirectoryFailed
+            }
+        }?
+    }
+    let bytes = std.bytes.of_str(transcript.text())
+    let file = std.sys.AtomicFile.create(path, 384) catch {
+        std.sys.IoError { .. } => return .Err(.WriteFailed)
+    }
+    let (temp_path, fd) = std.sys.AtomicFile.into_parts(move file)
+    let temp = match fu_waudios.staging.capture(parent, temp_path, fd) {
+        .Some(value) => value
+        .None => {
+            std.sys.Fs.close_quiet(move fd)
+            return .Err(.CleanupPending)
+        }
+    }
+    let staged = temp.matches(0) && stage(fd, bytes.view_of())
+    let closed = try std.sys.Fs.close(move fd)
+    let result: Result<(), WriteError> = if staged && closed.is_ok() {
+        publish(parent, path, temp, bytes.len())
+    } else {
+        .Err(.WriteFailed)
+    }
+    let cleaned = temp.cleanup()
+    if !cleaned && result is .Err(_) { return .Err(.CleanupPending) }
+    result?
+    if cleaned { .Ok(.Saved) } else { .Ok(.SavedCleanupPending) }
+}
+
+priv fn stage(fd: std.os.Fd, bytes: [u8]) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.write_all(fd, bytes) catch {
+        std.sys.IoError { .. } => return false
+    }
+    (try std.sys.Fs.sync(fd, .Stable)) is .Ok(_)
+}
+
+priv fn publish(parent: str, path: str, temp: fu_waudios.staging.Temp, len: u64) -> Result<(), WriteError> needs { std.sys.Fs } {
+    if !fu_waudios.windows_paths.directory_safe(parent) {
+        return .Err(.UnsafeDirectory)
+    }
+    match inspect_target(path) {
+        .Missing => {}
+        .Existing(_) => return .Err(.TargetAppeared)
+        .Unsafe => return .Err(.UnsafeTarget)
+    }
+    if !temp.matches(len) { return .Err(.PublishFailed) }
+    let target_path = std.path.OsPath.from_str(path)
+    match (try std.sys.Fs.link_os(temp.path(), target_path)) {
+        .Ok(()) => .Ok(())
+        .Err(error) if error.kind is .Exists => .Err(.TargetAppeared)
+        .Err(_) => .Err(.PublishFailed)
+    }
+}
+
+priv fn is_txt_destination(path: str) -> bool {
+    if !fu_waudios.windows_paths.is_drive_path(path) {
+        return false
+    }
+    if std.path.is_sep_in(.Windows, path.byte(path.len() - 1)) { return false }
+    let name = std.path.file_name_in(.Windows, path) catch {
+        std.NotFound {} => return false
+    }
+    if !fu_waudios.windows_paths.safe_component(name) {
+        return false
+    }
+    let pair = std.text.rsplit_once(name, ".") catch {
+        std.NotFound {} => return false
+    }
+    if pair.before.len() == 0 {
+        return false
+    }
+    if std.text.ascii_lower_str(pair.after) != "txt" {
+        return false
+    }
+    let parent = std.path.parent_in(.Windows, path) catch {
+        std.NotFound {} => return false
+    }
+    let parent_name = std.path.file_name_in(.Windows, parent) catch {
+        std.NotFound {} => return false
+    }
+    parent_name == "Transcripciones"
+}
+
+priv fn same_stamp(current: Stamp, approved: Stamp, path: str) -> bool {
+    current.path == path && approved.path == path &&
+        current.dev == approved.dev && current.inode == approved.inode && current.inode_hi == approved.inode_hi &&
+        current.len == approved.len && current.modified.ns == approved.modified.ns && current.changed.ns == approved.changed.ns
+}
+

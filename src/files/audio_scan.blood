@@ -1,0 +1,117 @@
+namespace fu_waudios.audio_scan
+
+/// One planned transcription in the review.
+pub struct Row {
+    /// Absolute path of the original audio file.
+    pub audio: str
+    /// Absolute planned TXT path under `Transcripciones`.
+    pub txt: str
+    /// Destination state reported by `fu_waudios.txt_writer.inspect_target`.
+    pub target: fu_waudios.txt_writer.Target
+}
+
+/// Read-only review of the audio files in one folder.
+pub struct Review {
+    pub rows: Vec<Row>
+    /// Number of rows whose destination target already exists.
+    pub existing_txt: u64
+}
+
+/// Why scanning stopped before producing a review.
+@derive(Copy, Eq)
+pub enum ScanError {
+    InvalidFolder
+    ListFailed
+    UnsafeOutput
+    UnsafeTarget
+}
+
+/// Scans one directory level without modifying anything.
+///
+/// `folder` must be a safe absolute Windows drive path whose existing directory chain contains no
+/// links or non-directories. Only regular audio files directly in `folder` are planned through
+/// `fu_waudios.output_names.plan`. Audio entries are rechecked with `lstat`; links, directories
+/// and non-regular entries are ignored. Destination files live in `<folder>\Transcripciones`.
+/// If that directory is missing every target is `Missing`; if it exists every target is inspected,
+/// and any unsafe target stops the review. A missing output directory is never created.
+pub fn scan(folder: str) -> Result<Review, ScanError> needs { std.sys.Fs } {
+    if !fu_waudios.windows_paths.directory_safe(folder) {
+        return .Err(.InvalidFolder)
+    }
+    let listed = std.sys.Fs.list(folder) catch {
+        std.sys.IoError { .. } => return .Err(.ListFailed)
+    }
+    let verified_names: Vec<str> = Vec.new()
+    for name in candidate_names(listed) {
+        if is_regular(child_path(folder, name))? {
+            verified_names.push(name.clone())
+        }
+    }
+    let output_dir = output_folder(folder)
+    let output = fu_waudios.directories.inspect(output_dir)
+    if output == .Unsafe { return .Err(.UnsafeOutput) }
+    let rows: Vec<Row> = Vec.new()
+    for plan_row in fu_waudios.output_names.plan(verified_names) {
+        let target: fu_waudios.txt_writer.Target = if output == .Ready {
+            fu_waudios.txt_writer.inspect_target(child_path(output_dir, plan_row.txt))
+        } else {
+            .Missing
+        }
+        rows.push(build_row(folder, plan_row, move target)?)
+    }
+    let existing_txt = existing_targets(rows)
+    .Ok(Review { rows, existing_txt })
+}
+
+priv fn child_path(folder: str, name: str) -> str {
+    if folder.len() >= 3 {
+        let last = folder.byte(folder.len() - 1)
+        if last == '\\' || last == '/' {
+            return "$folder$name"
+        }
+        if folder.byte(2) == '/' {
+            return "$folder/$name"
+        }
+    }
+    "$folder\\$name"
+}
+
+priv fn output_folder(folder: str) -> str {
+    child_path(folder, "Transcripciones")
+}
+
+priv fn candidate_names(entries: Vec<std.sys.DirEntry>) -> Vec<str> {
+    let names: Vec<str> = Vec.new()
+    for entry in entries {
+        if entry.kind is .File && fu_waudios.output_names.accepts(entry.name) {
+            names.push(entry.name.clone())
+        }
+    }
+    names
+}
+
+priv fn existing_targets(rows: Vec<Row>) -> u64 {
+    rows.count { row => row.target is .Existing(_) }
+}
+
+priv fn build_row(folder: str, plan_row: fu_waudios.output_names.PlanRow, move target: fu_waudios.txt_writer.Target) -> Result<Row, ScanError> {
+    let checked = match move target {
+        .Unsafe => return .Err(.UnsafeTarget),
+        other => other,
+    }
+    let output_dir = output_folder(folder)
+    .Ok(Row {
+        audio: child_path(folder, plan_row.audio),
+        txt: child_path(output_dir, plan_row.txt),
+        target: checked,
+    })
+}
+
+priv fn is_regular(path: str) -> Result<bool, ScanError> needs { std.sys.Fs } {
+    match (try std.sys.Fs.lstat(path)) {
+        .Ok(stat) => .Ok(stat.kind is .File)
+        .Err(error) if error.kind is .NotFound => .Ok(false)
+        .Err(_) => .Err(.ListFailed)
+    }
+}
+

@@ -1,0 +1,129 @@
+namespace fu_waudios.job
+
+/// Outcome of one job step.
+@derive(Copy, Eq)
+pub enum Step {
+    Advanced
+    Finished
+    Stopped
+    EngineError
+    WriteError
+    CleanupPending
+}
+
+/// Owns the immutable scan review and the sequential batch of approved rows.
+/// Both `review` and `batch` stay private so callers can only drive the job through `step`.
+pub struct Job {
+    priv review: fu_waudios.audio_scan.Review
+    priv batch: fu_waudios.batch.Batch
+}
+
+/// Creates a job only for a non-empty review whose every destination is `Missing`.
+///
+/// The summary count is not trusted: every row target is inspected, and a non-zero
+/// `existing_txt` is rejected as inconsistent. Any `Existing`, `Unsafe` or unknown target
+/// rejects the whole review so publication never replaces an unapproved file.
+pub fn Job.new(move review: fu_waudios.audio_scan.Review, generation: u64) -> Option<Job> {
+    let total = review.rows.len()
+    let destinations_missing = review.rows.all { row => row.target is .Missing }
+    if total == 0 || review.existing_txt != 0 || !destinations_missing {
+        return .None
+    }
+    let batch = fu_waudios.batch.Batch.new(total, generation)
+    .Some(Job { review, batch })
+}
+
+/// Current batch progress counters.
+pub fn Job.progress(job: Job) -> fu_waudios.batch.Progress {
+    job.batch.progress()
+}
+
+/// Batch owns the lifecycle. Each decision requests one effect or ends this step.
+priv enum Action {
+    Inspect(fu_waudios.batch.Attempt)
+    Transcribe(fu_waudios.batch.Attempt)
+    Publish(fu_waudios.batch.Attempt, fu_waudios.transcription.Transcript)
+    Done(Step)
+}
+
+priv fn begin(mut job: Job, cancelled: bool) -> Action {
+    match job.batch.state() {
+        .Completed => return .Done(.Finished)
+        .Interrupted | .Transcribing => return .Done(.EngineError)
+        .WriteFailed | .AwaitingPublication => return .Done(.WriteError)
+        .Stopped if cancelled => return .Done(.Stopped)
+        .Stopped => {
+            let .Ok(_) = job.batch.resume() else { return .Done(.EngineError) }
+        }
+        .Ready if cancelled => {
+            let .Ok(_) = job.batch.stop() else { return .Done(.EngineError) }
+            return .Done(.Stopped)
+        }
+        .Ready => {}
+    }
+    let .Ok(attempt) = job.batch.start() else { return .Done(.EngineError) }
+    .Inspect(attempt)
+}
+
+priv fn inspected(mut job: Job, attempt: fu_waudios.batch.Attempt, regular: bool, cancelled: bool) -> Action {
+    if cancelled { return accept(mut job, attempt, .Cancelled) }
+    if !regular { return accept(mut job, attempt, .Error(.UnreadableAudio)) }
+    .Transcribe(attempt)
+}
+
+/// A stop observed during transcription takes precedence even over a valid result.
+priv fn transcribed(
+    mut job: Job, attempt: fu_waudios.batch.Attempt, move outcome: fu_waudios.transcription.Outcome, cancelled: bool,
+) -> Action {
+    if cancelled { return accept(mut job, attempt, .Cancelled) }
+    accept(mut job, attempt, move outcome)
+}
+
+priv fn accept(mut job: Job, attempt: fu_waudios.batch.Attempt, move outcome: fu_waudios.transcription.Outcome) -> Action {
+    let .Ok(accepted) = job.batch.apply_outcome(attempt, move outcome) else { return .Done(.EngineError) }
+    match move accepted {
+        .Write(transcript) => .Publish(attempt, transcript)
+        .NoSpeech | .UnreadableAudio => .Done(after_advance(job))
+        .Cancelled => .Done(.Stopped)
+        .Interrupted(_) => .Done(.EngineError)
+    }
+}
+
+priv fn cancel_write(mut job: Job, attempt: fu_waudios.batch.Attempt) -> Step {
+    let .Ok(_) = job.batch.cancel_publication(attempt) else { return .WriteError }
+    .Stopped
+}
+
+/// A committed file counts even if cleanup failed. Never retry a committed write.
+priv fn written(
+    mut job: Job, attempt: fu_waudios.batch.Attempt,
+    result: Result<fu_waudios.txt_writer.Written, fu_waudios.txt_writer.WriteError>,
+) -> Step {
+    match result {
+        .Err(_) => {
+            let .Ok(_) = job.batch.write_failed(attempt) else { return .WriteError }
+            .WriteError
+        }
+        .Ok(status) => {
+            let .Ok(_) = job.batch.published(attempt) else { return .WriteError }
+            match status {
+                .Saved => after_advance(job)
+                .SavedCleanupPending => .CleanupPending
+            }
+        }
+    }
+}
+
+/// A failed write may be retried only when the original destination is still free.
+priv fn destination_checked(mut job: Job, attempt: fu_waudios.batch.Attempt, missing: bool) -> Result<(), Step> {
+    if !missing { return .Err(.WriteError) }
+    job.batch.destination_revalidated(attempt).map_err { move _error => Step.WriteError }
+}
+
+priv fn after_advance(job: Job) -> Step {
+    if job.batch.state() is .Completed {
+        .Finished
+    } else {
+        .Advanced
+    }
+}

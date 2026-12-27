@@ -104,13 +104,20 @@ pub fn Batch.start(mut b: Batch) -> Result<Attempt, BatchError> {
         return .Err(.InvalidState)
     }
     b.attempts += 1
-    let attempt = Attempt {
-        generation: b.generation,
-        index: b.progress.index,
-        id: b.attempts,
-    }
     b.state = .Transcribing
-    .Ok(attempt)
+    .Ok(current_attempt(b))
+}
+
+priv fn current_attempt(b: Batch) -> Attempt {
+    Attempt { generation: b.generation, index: b.progress.index, id: b.attempts }
+}
+
+/// Return the exact attempt that requires revalidation, never a completed or active row.
+pub fn Batch.retry_attempt(b: Batch) -> Option<Attempt> {
+    match b.state {
+        .Interrupted | .WriteFailed => .Some(current_attempt(b))
+        _ => .None
+    }
 }
 
 /// Consumes one transcription outcome for `attempt`.
@@ -205,11 +212,11 @@ pub fn Batch.resume(mut b: Batch) -> Result<(), BatchError> {
 priv fn check_attempt(b: Batch, attempt: Attempt, expected: State) -> Result<(), BatchError> {
     if b.state != expected {
         .Err(.InvalidState)
-    } else if attempt.generation != b.generation {
+    } else if attempt.generation() != b.generation {
         .Err(.StaleAttempt)
-    } else if attempt.index != b.progress.index {
+    } else if attempt.index() != b.progress.index {
         .Err(.OutOfOrder)
-    } else if attempt.id != b.attempts {
+    } else if attempt.id() != b.attempts {
         .Err(.StaleAttempt)
     } else {
         .Ok(())

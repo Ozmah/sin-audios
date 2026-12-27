@@ -1,7 +1,13 @@
 namespace fu_waudios.hex_process
 
-priv fn valid_build(audio_path: str) -> Result<std.sys.Command, BuildError> {
-    build_command("C:\\Portable\\hex\\hex.com", "C:\\Portable\\hex", "C:\\Windows", "C:\\Users\\Test\\AppData\\Local\\Temp", 12_000_000_000, audio_path)
+priv fn fixture() -> Config {
+    Config {
+        hex_path: "C:\\Portable\\hex\\hex.com",
+        root: "C:\\Portable\\hex",
+        system_root: "C:\\Windows",
+        temp_dir: "C:\\Users\\Test\\AppData\\Local\\Temp",
+        timeout_ns: 12_000_000_000,
+    }
 }
 
 priv fn assert_build_error(move result: Result<std.sys.Command, BuildError>, expected: BuildError) {
@@ -26,23 +32,19 @@ priv fn assert_error(move outcome: fu_waudios.transcription.Outcome, expected: f
 }
 
 test "command uses exact separate arguments, root cwd, minimal env and captures streams" {
-    let hex_path = "C:\\Portable\\hex\\hex.com"
-    let root = "C:\\Portable\\hex"
-    let system_root = "C:\\Windows"
-    let temp_dir = "C:\\Users\\Test\\AppData\\Local\\Temp"
+    let config = fixture()
     let audio_path = "C:\\Audios\\mi nota & test.mp3"
-    let timeout_ns = 12_000_000_000
-    match build_command(hex_path, root, system_root, temp_dir, timeout_ns, audio_path) {
+    match build_command(config, audio_path) {
         .Ok(command) => {
-            assert command.program == hex_path
+            assert command.program == "C:\\Portable\\hex\\hex.com"
             assert command.args.len() == 5
             assert command.args[0] == "transcribe"
             assert command.args[1] == audio_path
             assert command.args[2] == "--model"
             assert command.args[3] == "parakeet_v3"
             assert command.args[4] == "--json"
-            assert command.cwd == root
-            assert command.timeout_ns == timeout_ns
+            assert command.cwd == "C:\\Portable\\hex"
+            assert command.timeout_ns == 12_000_000_000
             assert command.stdout is .Capture
             assert command.stderr is .Capture
             assert command.raw_win_args.is_none()
@@ -63,44 +65,69 @@ test "command uses exact separate arguments, root cwd, minimal env and captures 
 }
 
 test "hex launcher path requires local absolute hex.com" {
-    match build_command("C:\\Portable\\hex\\HEX.COM", "C:\\Portable\\hex", "C:\\Windows", "C:\\Temp", 1, "C:\\Audios\\nota.mp3") {
+    let config = fixture()
+    config.hex_path = "C:\\Portable\\hex\\HEX.COM"
+    match build_command(config, "C:\\Audios\\nota.mp3") {
         .Ok(command) => assert command.program == "C:\\Portable\\hex\\HEX.COM"
         .Err(_) => assert false
     }
-    assert_build_error(build_command("C:\\Portable\\hex\\hex.exe", "C:\\Portable\\hex", "C:\\Windows", "C:\\Temp", 1, "C:\\Audios\\nota.mp3"), .InvalidHexPath)
-    assert_build_error(build_command("C:\\", "C:\\Portable\\hex", "C:\\Windows", "C:\\Temp", 1, "C:\\Audios\\nota.mp3"), .InvalidHexPath)
-    assert_build_error(build_command("C:/", "C:\\Portable\\hex", "C:\\Windows", "C:\\Temp", 1, "C:\\Audios\\nota.mp3"), .InvalidHexPath)
-    assert_build_error(build_command("C:\\Portable\\hex\\hex.com\\", "C:\\Portable\\hex", "C:\\Windows", "C:\\Temp", 1, "C:\\Audios\\nota.mp3"), .InvalidHexPath)
-    assert_build_error(build_command("C:/Portable/hex/hex.com/", "C:\\Portable\\hex", "C:\\Windows", "C:\\Temp", 1, "C:\\Audios\\nota.mp3"), .InvalidHexPath)
-    assert_build_error(build_command("C:\\Portable\\hex\\hex.com.", "C:\\Portable\\hex", "C:\\Windows", "C:\\Temp", 1, "C:\\Audios\\nota.mp3"), .InvalidHexPath)
+    config.hex_path = "C:\\Portable\\hex\\hex.exe"
+    assert_build_error(build_command(config, "C:\\Audios\\nota.mp3"), .InvalidHexPath)
+    config.hex_path = "C:\\"
+    assert_build_error(build_command(config, "C:\\Audios\\nota.mp3"), .InvalidHexPath)
+    config.hex_path = "C:/"
+    assert_build_error(build_command(config, "C:\\Audios\\nota.mp3"), .InvalidHexPath)
+    config.hex_path = "C:\\Portable\\hex\\hex.com\\"
+    assert_build_error(build_command(config, "C:\\Audios\\nota.mp3"), .InvalidHexPath)
+    config.hex_path = "C:/Portable/hex/hex.com/"
+    assert_build_error(build_command(config, "C:\\Audios\\nota.mp3"), .InvalidHexPath)
+    config.hex_path = "C:\\Portable\\hex\\hex.com."
+    assert_build_error(build_command(config, "C:\\Audios\\nota.mp3"), .InvalidHexPath)
 }
 
 test "rejects invalid trusted configuration inputs distinctly" {
-    assert_build_error(build_command("relative\\hex.com", "C:\\Root", "C:\\Windows", "C:\\Temp", 1, "C:\\Audios\\a.mp3"), .InvalidHexPath)
-    assert_build_error(build_command("C:\\Portable\\hex.com", "\\Root", "C:\\Windows", "C:\\Temp", 1, "C:\\Audios\\a.mp3"), .InvalidRoot)
-    assert_build_error(build_command("C:\\Portable\\hex.com", "C:\\Root", "C:\\Windows\\..\\Windows", "C:\\Temp", 1, "C:\\Audios\\a.mp3"), .InvalidSystemRoot)
-    assert_build_error(build_command("C:\\Portable\\hex.com", "C:\\Root", "C:\\Windows", "\\\\server\\share\\Temp", 1, "C:\\Audios\\a.mp3"), .InvalidTempDir)
-    assert_build_error(build_command("C:\\Portable\\hex.com", "C:\\Root", "C:\\Windows", "C:\\Temp", 0, "C:\\Audios\\a.mp3"), .ZeroTimeout)
+    let config = fixture()
+    config.hex_path = "relative\\hex.com"
+    assert_build_error(build_command(config, "C:\\Audios\\a.mp3"), .InvalidHexPath)
+    config.hex_path = "C:\\Portable\\hex.com"
+    config.root = "\\Root"
+    assert_build_error(build_command(config, "C:\\Audios\\a.mp3"), .InvalidRoot)
+    config.root = "C:\\Root"
+    config.system_root = "C:\\Windows\\..\\Windows"
+    assert_build_error(build_command(config, "C:\\Audios\\a.mp3"), .InvalidSystemRoot)
+    config.system_root = "C:\\Windows"
+    config.temp_dir = "\\\\server\\share\\Temp"
+    assert_build_error(build_command(config, "C:\\Audios\\a.mp3"), .InvalidTempDir)
+    config.temp_dir = "C:\\Temp"
+    config.timeout_ns = 0
+    assert_build_error(build_command(config, "C:\\Audios\\a.mp3"), .ZeroTimeout)
 }
 
 test "rejects invalid audio paths before spawning" {
-    assert_build_error(valid_build("nota.mp3"), .InvalidAudioPath)
-    assert_build_error(valid_build("\\nota.mp3"), .InvalidAudioPath)
-    assert_build_error(valid_build("C:nota.mp3"), .InvalidAudioPath)
-    assert_build_error(valid_build("\\\\server\\share\\nota.mp3"), .InvalidAudioPath)
-    assert_build_error(valid_build("C:\\Audios\\nota.mp3:stream"), .InvalidAudioPath)
-    assert_build_error(valid_build("C:\\Audios\\..\\nota.mp3"), .InvalidAudioPath)
-    assert_build_error(valid_build("C:\\Audios\\CON"), .InvalidAudioPath)
-    assert_build_error(valid_build("C:\\"), .InvalidAudioPath)
-    assert_build_error(valid_build("C:/"), .InvalidAudioPath)
-    assert_build_error(valid_build("C:\\Audios\\"), .InvalidAudioPath)
-    assert_build_error(valid_build("C:/Audios/"), .InvalidAudioPath)
+    let config = fixture()
+    assert_build_error(build_command(config, "nota.mp3"), .InvalidAudioPath)
+    assert_build_error(build_command(config, "\\nota.mp3"), .InvalidAudioPath)
+    assert_build_error(build_command(config, "C:nota.mp3"), .InvalidAudioPath)
+    assert_build_error(build_command(config, "\\\\server\\share\\nota.mp3"), .InvalidAudioPath)
+    assert_build_error(build_command(config, "C:\\Audios\\nota.mp3:stream"), .InvalidAudioPath)
+    assert_build_error(build_command(config, "C:\\Audios\\..\\nota.mp3"), .InvalidAudioPath)
+    assert_build_error(build_command(config, "C:\\Audios\\CON"), .InvalidAudioPath)
+    assert_build_error(build_command(config, "C:\\"), .InvalidAudioPath)
+    assert_build_error(build_command(config, "C:/"), .InvalidAudioPath)
+    assert_build_error(build_command(config, "C:\\Audios\\"), .InvalidAudioPath)
+    assert_build_error(build_command(config, "C:/Audios/"), .InvalidAudioPath)
     let with_nul = std.text.from_utf8_slice(b"C:/Audios/nota\x00.mp3")?
-    assert_build_error(valid_build(with_nul), .InvalidAudioPath)
+    assert_build_error(build_command(config, with_nul), .InvalidAudioPath)
 }
 
 test "accepts forward slash absolute paths and directory roots with trailing separators" {
-    match build_command("C:/Portable/hex/hex.com", "C:/", "C:/Windows/", "C:/Temp/", 1, "C:/Audios/nota.mp3") {
+    let config = fixture()
+    config.hex_path = "C:/Portable/hex/hex.com"
+    config.root = "C:/"
+    config.system_root = "C:/Windows/"
+    config.temp_dir = "C:/Temp/"
+    config.timeout_ns = 1
+    match build_command(config, "C:/Audios/nota.mp3") {
         .Ok(command) => {
             assert command.program == "C:/Portable/hex/hex.com"
             assert command.cwd == "C:/"
@@ -109,7 +136,11 @@ test "accepts forward slash absolute paths and directory roots with trailing sep
         }
         .Err(_) => assert false
     }
-    match build_command("C:\\Portable\\hex\\hex.com", "C:\\", "C:\\Windows\\", "C:\\Temp\\", 1, "C:\\Audios\\nota.mp3") {
+    config.hex_path = "C:\\Portable\\hex\\hex.com"
+    config.root = "C:\\"
+    config.system_root = "C:\\Windows\\"
+    config.temp_dir = "C:\\Temp\\"
+    match build_command(config, "C:\\Audios\\nota.mp3") {
         .Ok(command) => assert command.cwd == "C:\\"
         .Err(_) => assert false
     }

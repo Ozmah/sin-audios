@@ -1,0 +1,142 @@
+namespace fu_waudios.desktop
+
+@derive(Copy, Eq)
+pub enum Phase {
+    Checking, EngineError, ModelError, NeedDownload, Downloading
+    Home, Scanning, InvalidFolder, Empty, Conflicts, Review
+    Running, Stopping, Stopped, WriteError, CleanupPending, Finished
+}
+
+pub enum Msg {
+    ToggleLanguage, Folder(str), Scan, Start, Stop, Resume, Retry, Download, Back, Tick
+}
+
+pub struct State {
+    pub spanish: bool = true
+    pub folder: str = ""
+    pub phase: Phase = .Checking
+    pub total: u64 = 0
+    pub saved: u64 = 0
+    pub silence: u64 = 0
+    pub unreadable: u64 = 0
+    pub received: u64 = 0
+    pub bytes: u64 = 0
+    priv pending: Option<fu_waudios.models.Model> = .None
+}
+
+priv enum Request {
+    Check
+    Download(fu_waudios.models.Model)
+    Scan(str)
+    Start
+    Resume
+}
+
+@derive(Copy)
+priv enum Update {
+    PhaseChanged(Phase)
+    Offer(fu_waudios.models.Model)
+    Reviewed(u64)
+    Counts(fu_waudios.batch.Progress)
+}
+
+priv fn busy(phase: Phase) -> bool {
+    match phase {
+        .Checking | .Scanning | .Downloading | .Running | .Stopping => true
+        _ => false
+    }
+}
+
+priv fn editable(phase: Phase) -> bool {
+    match phase {
+        .Home | .InvalidFolder | .Empty | .Conflicts => true
+        _ => false
+    }
+}
+
+/// Only explicit, currently visible actions may enqueue work.
+priv fn command(mut s: State, move msg: Msg) -> Option<Request> {
+    match move msg {
+        .ToggleLanguage => s.spanish = !s.spanish
+        .Folder(path) if editable(s.phase) => {
+            s.folder = path
+            s.phase = .Home
+        }
+        .Scan if editable(s.phase) && !s.folder.trim().is_empty() => {
+            s.phase = .Scanning
+            return .Some(.Scan(s.folder.clone()))
+        }
+        .Start if s.phase == .Review && s.total > 0 => {
+            s.phase = .Running
+            return .Some(.Start)
+        }
+        .Resume if can_resume(s) => {
+            s.phase = .Running
+            return .Some(.Resume)
+        }
+        .Stop if s.phase == .Running || s.phase == .Downloading => s.phase = .Stopping
+        .Retry if s.phase == .EngineError || s.phase == .ModelError => {
+            s.phase = .Checking
+            return .Some(.Check)
+        }
+        .Download if s.phase == .NeedDownload => {
+            let .Some(model) = s.pending else { return .None }
+            s.pending = .None
+            s.phase = .Downloading
+            s.received = 0
+            return .Some(.Download(model))
+        }
+        .Back if can_go_back(s.phase) => s.phase = .Home
+        _ => {}
+    }
+    .None
+}
+
+priv fn apply(mut s: State, update: Update) {
+    match update {
+        .PhaseChanged(phase) => {
+            s.phase = phase
+            s.pending = .None
+        }
+        .Offer(model) => {
+            s.phase = .NeedDownload
+            s.pending = .Some(model)
+            s.bytes = model.size()
+            s.received = 0
+        }
+        .Reviewed(total) => {
+            s.total = total
+            s.saved = 0
+            s.silence = 0
+            s.unreadable = 0
+            s.phase = if total == 0 { .Empty } else { .Review }
+        }
+        .Counts(progress) => {
+            s.saved = progress.saved
+            s.silence = progress.no_speech
+            s.unreadable = progress.unreadable
+        }
+    }
+}
+
+priv fn can_go_back(phase: Phase) -> bool {
+    match phase {
+        .Review | .Finished | .WriteError | .CleanupPending | .Stopped => true
+        _ => false
+    }
+}
+
+priv fn can_resume(s: State) -> bool {
+    match s.phase {
+        .Stopped | .WriteError | .CleanupPending => s.saved + s.silence + s.unreadable < s.total
+        _ => false
+    }
+}
+
+/// Repairing setup never starts work automatically or discards a partially saved batch.
+priv fn after_setup(update: Update, pending: bool) -> Update {
+    match update {
+        .PhaseChanged(.Home) if pending => .PhaseChanged(.Stopped)
+        _ => update
+    }
+}

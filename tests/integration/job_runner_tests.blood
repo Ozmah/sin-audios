@@ -1,0 +1,51 @@
+namespace fu_waudios.integration.job_runner
+
+priv layer Transcriber.PolicyStubForJobTests: fu_waudios.transcription.Transcriber {
+    fn transcribe(audio_path: str) -> fu_waudios.transcription.Outcome {
+        .NoSpeech
+    }
+}
+
+priv fn fixture(generation: u64) -> Option<fu_waudios.job.Job> {
+    let row = fu_waudios.audio_scan.Row {
+        audio: "C:\\Audios\\a.mp3",
+        txt: "C:\\Audios\\Transcripciones\\a.txt",
+        target: .Missing,
+    }
+    let review = fu_waudios.audio_scan.Review { rows: [row], existing_txt: 0 }
+    fu_waudios.job.Job.new(move review, generation)
+}
+
+test "Job.step observes cancellation before work and preserves progress" {
+    match fixture(3) {
+        .Some(job) => {
+            provide { std.sys.MemFs, Transcriber.PolicyStubForJobTests } {
+                let stop = std.sync.Atomic.new(true)
+                assert job.step(stop) is .Stopped
+                let p = job.progress()
+                assert p.total == 1 && p.index == 0 && p.saved == 0 && p.no_speech == 0 && p.unreadable == 0
+                assert job.step(stop) is .Stopped
+                assert job.progress().index == 0
+            }
+        }
+        .None => assert false
+    }
+}
+
+test "Job.step resumes after cancellation and counts unreadable audio" {
+    match fixture(5) {
+        .Some(job) => {
+            provide { std.sys.MemFs, Transcriber.PolicyStubForJobTests } {
+                let stopped = std.sync.Atomic.new(true)
+                assert job.step(stopped) is .Stopped
+                assert job.progress().index == 0
+
+                let running = std.sync.Atomic.new(false)
+                assert job.step(running) is .Finished
+                let p = job.progress()
+                assert p.total == 1 && p.index == 1 && p.saved == 0 && p.no_speech == 0 && p.unreadable == 1
+            }
+        }
+        .None => assert false
+    }
+}

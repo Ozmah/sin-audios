@@ -1,0 +1,217 @@
+namespace fu_waudios.model_download
+
+/// Explicit UI authorization for one model download. Only `.Granted` permits any I/O.
+@derive(Copy, Eq)
+pub enum Consent {
+    Denied
+    Granted
+}
+
+/// Typed failure categories. No paths, URLs, or model text are carried.
+@derive(Copy, Eq)
+pub enum Failure {
+    NotAuthorized
+    InvalidExecutable
+    UnsafeDirectory
+    DirectoryFailed
+    UnsafeTarget
+    Network
+    InvalidResponse
+    VerificationFailed
+    WriteFailed
+    PublishFailed
+    CleanupPending
+}
+
+/// Typed result. There is no `Ready`: the install receipt is established elsewhere.
+@derive(Copy, Eq)
+pub enum Outcome {
+    LocalValid
+    Downloaded
+    Failed(Failure)
+    Cancelled
+}
+
+/// Pure pre-download classification of an inspected destination.
+@derive(Copy, Eq)
+priv enum PreAction {
+    LocalValid
+    Download
+    Unsafe
+}
+
+/// Pure post-verification publication decision.
+@derive(Copy, Eq)
+priv enum PublishAction {
+    KeepLocal
+    PublishMissing
+    ReplaceDamaged
+    Fail(Failure)
+}
+
+/// Absolute `models/` directory and pinned model file derived from the executable path.
+priv struct Destination {
+    directory: str
+    file: str
+}
+
+/// True only when the UI supplied explicit `.Granted` consent.
+priv fn authorized(consent: Consent) -> bool {
+    consent is .Granted
+}
+
+/// Derives `models/` beside a local absolute executable path and the pinned model filename.
+///
+/// Accepts only safe drive-form executable paths; never accepts a URL or arbitrary destination.
+priv fn destination(exe_path: str, model: fu_waudios.models.Model) -> Option<Destination> {
+    let .Some(file) = fu_waudios.models.model_path(exe_path, model) else { return .None }
+    let .Ok(directory) = (try std.path.parent_in(.Windows, file)) else { return .None }
+    .Some(Destination { directory, file })
+}
+
+/// Pure preflight classification of one inspected destination.
+priv fn classify_health(health: fu_waudios.models.Health) -> PreAction {
+    match health {
+        .Valid => .LocalValid
+        .Missing | .Damaged => .Download
+        .Unsafe => .Unsafe
+    }
+}
+
+/// True only when a temporary file passed full pinned size and SHA-256 inspection.
+priv fn verified(health: fu_waudios.models.Health) -> bool {
+    health is .Valid
+}
+
+/// Pure publication policy after temporary verification and destination revalidation.
+priv fn decide_publish(directory_ok: bool, before: fu_waudios.models.Health, target: fu_waudios.models.Health) -> PublishAction {
+    if !directory_ok {
+        return .Fail(.UnsafeDirectory)
+    }
+    match target {
+        .Valid => .KeepLocal
+        .Missing => .PublishMissing
+        .Damaged => if before == .Damaged { .ReplaceDamaged } else { .Fail(.UnsafeTarget) }
+        .Unsafe => .Fail(.UnsafeTarget)
+    }
+}
+
+/// Maps a transfer failure, preserving cancellation as its own outcome.
+priv fn transfer_outcome(error: fu_waudios.winhttp.TransferError) -> Outcome {
+    match error {
+        .Cancelled => .Cancelled
+        .Network => .Failed(.Network)
+        .InvalidResponse => .Failed(.InvalidResponse)
+        .WriteFailed => .Failed(.WriteFailed)
+    }
+}
+
+/// Ensures one pinned model is valid under `models/` beside `exe_path`.
+///
+/// `.Denied` returns before any filesystem or network access. A valid local file never touches
+/// the network. Missing or damaged files are streamed by `winhttp.transfer` into an
+/// `AtomicFile`, closed, checked for real pinned size and SHA-256, then published only after
+/// directory and target revalidation. Missing targets publish with no-clobber `link_os`;
+/// damaged targets replace with `rename_os` after a snapshot check. The rename cannot
+/// conditionally match that identity, so another writer can still race the final syscall.
+pub fn ensure_model(
+    consent: Consent,
+    exe_path: str,
+    model: fu_waudios.models.Model,
+) -> Outcome needs { std.sys.Fs, fu_waudios.winhttp.WinHttp, fu_waudios.winhttp.Progress } {
+    if !authorized(consent) {
+        return .Failed(.NotAuthorized)
+    }
+    let .Some(dest) = destination(exe_path, model) else { return .Failed(.InvalidExecutable) }
+    let root = std.path.parent_in(.Windows, exe_path) catch {
+        std.NotFound {} => return .Failed(.InvalidExecutable)
+    }
+    if !fu_waudios.windows_paths.directory_safe(root) || !executable_is_file(exe_path) {
+        return .Failed(.InvalidExecutable)
+    }
+    if fu_waudios.directories.ensure_directory(dest.directory) is .Err(error) {
+        return .Failed(match error {
+            .Unsafe => .UnsafeDirectory
+            .CreateFailed => .DirectoryFailed
+        })
+    }
+    let before = fu_waudios.models.inspect_file(model, dest.file)
+    match classify_health(before.health) {
+        .LocalValid => return .LocalValid
+        .Unsafe => return .Failed(.UnsafeTarget)
+        .Download => {}
+    }
+    let total = model.size()
+    if !fu_waudios.winhttp.Progress.keep_going(0, total) {
+        return .Cancelled
+    }
+    let file = std.sys.AtomicFile.create(dest.file, 384) catch {
+        std.sys.IoError { .. } => return .Failed(.WriteFailed)
+    }
+    let (temp_path, fd) = std.sys.AtomicFile.into_parts(move file)
+    let temp = match fu_waudios.staging.capture(dest.directory, temp_path, fd) {
+        .Some(value) => value
+        .None => {
+            std.sys.Fs.close_quiet(move fd)
+            return .Failed(.CleanupPending)
+        }
+    }
+    let transfer: Result<(), fu_waudios.winhttp.TransferError> = if temp.matches(0) {
+        fu_waudios.winhttp.transfer(model, fd)
+    } else {
+        .Err(.WriteFailed)
+    }
+    let synced = transfer is .Ok(_) && (try std.sys.Fs.sync(fd, .Stable)) is .Ok(_)
+    let closed = try std.sys.Fs.close(move fd)
+    let outcome: Outcome = match transfer {
+        .Err(error) => transfer_outcome(error)
+        .Ok(()) => {
+            if !synced || closed is .Err(_) { .Failed(.WriteFailed) }
+            else { verify_and_publish(model, dest, temp, before) }
+        }
+    }
+    if !temp.cleanup() { return .Failed(.CleanupPending) }
+    outcome
+}
+
+priv fn verify_and_publish(
+    model: fu_waudios.models.Model, dest: Destination, temp: fu_waudios.staging.Temp,
+    before: fu_waudios.models.Inspection,
+) -> Outcome needs { std.sys.Fs, fu_waudios.winhttp.Progress } {
+    let total = model.size()
+    if !fu_waudios.winhttp.Progress.keep_going(total, total) { return .Cancelled }
+    let temp_text = temp.path().to_str() catch {
+        std.Malformed { .. } => return .Failed(.VerificationFailed)
+    }
+    if !temp.matches(total) { return .Failed(.VerificationFailed) }
+    let verified_temp = fu_waudios.models.inspect_file(model, temp_text)
+    if !verified(verified_temp.health) {
+        return .Failed(.VerificationFailed)
+    }
+    let current = fu_waudios.models.inspect_file(model, dest.file)
+    if !fu_waudios.winhttp.Progress.keep_going(total, total) { return .Cancelled }
+    let target = std.path.OsPath.from_str(dest.file)
+    match decide_publish(fu_waudios.windows_paths.directory_safe(dest.directory), before.health, current.health) {
+        .KeepLocal => .LocalValid
+        .Fail(error) => .Failed(error)
+        .PublishMissing => {
+            if !temp.matches(total) || !verified_temp.unchanged(temp_text) { return .Failed(.VerificationFailed) }
+            if (try std.sys.Fs.link_os(temp.path(), target)) is .Ok(_) { .Downloaded }
+            else { .Failed(.PublishFailed) }
+        }
+        .ReplaceDamaged => {
+            if !temp.matches(total) || !verified_temp.unchanged(temp_text) { return .Failed(.VerificationFailed) }
+            if !before.unchanged(dest.file) { return .Failed(.UnsafeTarget) }
+            if (try std.sys.Fs.rename_os(temp.path(), target)) is .Ok(_) { .Downloaded }
+            else { .Failed(.PublishFailed) }
+        }
+    }
+}
+
+priv fn executable_is_file(exe_path: str) -> bool needs { std.sys.Fs } {
+    let stat = std.sys.Fs.lstat(exe_path) catch {
+        std.sys.IoError { .. } => return false
+    }
+    stat.kind is .File
+}
+

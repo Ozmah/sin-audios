@@ -1,0 +1,63 @@
+namespace fu_waudios.executable
+
+/// Minimal kernel32 surface needed to locate the running executable.
+@target(os: "windows")
+pub extern service Kernel {
+    fn module_filename(module: u64, @ptr mut buffer: [u16], capacity: u32) -> u32 = "GetModuleFileNameW";
+}
+
+/// Returns the running executable path reported by the OS, validated as a local drive file path.
+///
+/// Returns `.None` when Win32 fails or truncates the result, when the buffer has no trailing NUL
+/// or contains an embedded NUL or invalid UTF-16, and when the decoded path is rejected by
+/// `windows_paths.is_drive_path` or names a drive root or trailing separator. The decoded path is
+/// returned unchanged; device namespaces are rejected rather than normalized.
+pub fn current() -> Option<str> needs { Kernel } {
+    let buffer: [u16; 32_768] = [0; 32_768]
+    let capacity: u32 = 32_768
+    let n = Kernel.module_filename(0, mut buffer, capacity)
+    decode_module_path(buffer, n, capacity)
+}
+
+/// Validates a NUL-terminated UTF-16 buffer and decodes it into an accepted executable path.
+priv fn decode_module_path(units: [u16], n: u32, capacity: u32) -> Option<str> {
+    let cap = capacity.to_u64()
+    if cap == 0 || cap > units.len() {
+        return .None
+    }
+    if n == 0 {
+        return .None
+    }
+    let count = n.to_u64()
+    // n is the number of WCHARs before the terminator; n >= capacity means truncation.
+    if count >= cap {
+        return .None
+    }
+    if units[count] != 0 {
+        return .None
+    }
+    for i in 0..count {
+        if units[i] == 0 {
+            return .None
+        }
+    }
+    let path = std.sys.utf16_slice_to_utf8(units[0..count]) catch {
+        std.sys.Utf16Invalid { .. } => return .None
+    }
+    if !is_executable_path(path) {
+        return .None
+    }
+    .Some(path)
+}
+
+/// Accepts local absolute drive-file paths, rejecting drive roots and trailing separators.
+priv fn is_executable_path(path: str) -> bool {
+    if !fu_waudios.windows_paths.is_drive_path(path) {
+        return false
+    }
+    let n = path.len()
+    if n <= 3 {
+        return false
+    }
+    !std.path.is_sep_in(.Windows, path.byte(n - 1))
+}

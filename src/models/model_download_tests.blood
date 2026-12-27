@@ -1,0 +1,113 @@
+namespace fu_waudios.model_download
+
+test "explicit consent is required and only granted permits work" {
+    assert authorized(.Granted)
+    assert !authorized(.Denied)
+
+    let valid: fu_waudios.models.Health = .Valid
+    assert classify_health(valid) is .LocalValid
+    let missing: fu_waudios.models.Health = .Missing
+    assert classify_health(missing) is .Download
+    let damaged: fu_waudios.models.Health = .Damaged
+    assert classify_health(damaged) is .Download
+    let unsafe: fu_waudios.models.Health = .Unsafe
+    assert classify_health(unsafe) is .Unsafe
+}
+
+test "destination places pinned models only under models beside the executable" {
+    let parakeet: fu_waudios.models.Model = .Parakeet
+    let silero: fu_waudios.models.Model = .Silero
+    match destination("C:\\Apps\\fu_waudios.exe", parakeet) {
+        .Some(dest) => {
+            assert dest.directory == "C:\\Apps\\models"
+            assert dest.file == "C:\\Apps\\models\\parakeet-tdt-0.6b-v3-Q8_0.gguf"
+        }
+        .None => assert false
+    }
+    match destination("D:\\Portable\\fu_waudios.exe", silero) {
+        .Some(dest) => {
+            assert dest.directory == "D:\\Portable\\models"
+            assert dest.file == "D:\\Portable\\models\\silero-vad-v6.2-F32.gguf"
+        }
+        .None => assert false
+    }
+    match destination("C:\\fu_waudios.exe", parakeet) {
+        .Some(dest) => {
+            assert dest.directory == "C:\\models"
+            assert dest.file == "C:\\models\\parakeet-tdt-0.6b-v3-Q8_0.gguf"
+        }
+        .None => assert false
+    }
+}
+
+test "unsafe executable path forms never derive a destination" {
+    let parakeet: fu_waudios.models.Model = .Parakeet
+    assert destination("fu_waudios.exe", parakeet).is_none()
+    assert destination(".\\fu_waudios.exe", parakeet).is_none()
+    assert destination("\\Apps\\fu_waudios.exe", parakeet).is_none()
+    assert destination("C:fu_waudios.exe", parakeet).is_none()
+    assert destination("https://example.com/fu_waudios.exe", parakeet).is_none()
+    assert destination("C:\\Apps\\..\\fu_waudios.exe", parakeet).is_none()
+    assert destination("C:\\Apps\\.\\fu_waudios.exe", parakeet).is_none()
+    assert destination("\\\\server\\share\\fu_waudios.exe", parakeet).is_none()
+    assert destination("\\\\?\\C:\\Apps\\fu_waudios.exe", parakeet).is_none()
+    assert destination("C:\\Apps\\fu_waudios.exe:stream", parakeet).is_none()
+    assert destination("C:\\Apps\\CON.exe", parakeet).is_none()
+    assert destination("C:\\Apps\\", parakeet).is_none()
+    assert destination("C:\\", parakeet).is_none()
+    assert destination("", parakeet).is_none()
+    let with_nul = std.text.from_utf8_slice(b"C:/Apps/fu_waudios.exe\x00")?
+    assert destination(with_nul, parakeet).is_none()
+}
+
+test "temporary verification requires valid health before any publish" {
+    let valid: fu_waudios.models.Health = .Valid
+    let missing: fu_waudios.models.Health = .Missing
+    let damaged: fu_waudios.models.Health = .Damaged
+    let unsafe: fu_waudios.models.Health = .Unsafe
+    assert verified(valid)
+    assert !verified(missing)
+    assert !verified(damaged)
+    assert !verified(unsafe)
+}
+
+test "post verification decision revalidates directory and never replaces valid model" {
+    let valid: fu_waudios.models.Health = .Valid
+    let missing: fu_waudios.models.Health = .Missing
+    let damaged: fu_waudios.models.Health = .Damaged
+    let unsafe: fu_waudios.models.Health = .Unsafe
+    assert decide_publish(true, missing, valid) is .KeepLocal
+    assert decide_publish(true, damaged, valid) is .KeepLocal
+    assert decide_publish(true, missing, missing) is .PublishMissing
+    assert decide_publish(true, damaged, damaged) is .ReplaceDamaged
+    assert decide_publish(true, missing, damaged) is .Fail(.UnsafeTarget)
+    assert decide_publish(true, missing, unsafe) is .Fail(.UnsafeTarget)
+    assert decide_publish(false, missing, valid) is .Fail(.UnsafeDirectory)
+    assert decide_publish(false, missing, missing) is .Fail(.UnsafeDirectory)
+    assert decide_publish(false, damaged, damaged) is .Fail(.UnsafeDirectory)
+    assert decide_publish(false, missing, unsafe) is .Fail(.UnsafeDirectory)
+}
+
+test "transfer failures map to typed outcomes and cancellation stays distinct" {
+    let cancelled: fu_waudios.winhttp.TransferError = .Cancelled
+    assert transfer_outcome(cancelled) is .Cancelled
+    let network: fu_waudios.winhttp.TransferError = .Network
+    assert transfer_outcome(network) is .Failed(.Network)
+    let invalid: fu_waudios.winhttp.TransferError = .InvalidResponse
+    assert transfer_outcome(invalid) is .Failed(.InvalidResponse)
+    let write: fu_waudios.winhttp.TransferError = .WriteFailed
+    assert transfer_outcome(write) is .Failed(.WriteFailed)
+}
+
+test "outcome API exposes local valid downloaded failed and cancelled without Ready" {
+    let local: Outcome = .LocalValid
+    let downloaded: Outcome = .Downloaded
+    let cancelled: Outcome = .Cancelled
+    let failed: Outcome = .Failed(.VerificationFailed)
+    assert local is .LocalValid
+    assert downloaded is .Downloaded
+    assert cancelled is .Cancelled
+    assert failed is .Failed(.VerificationFailed)
+    assert local != downloaded
+    assert cancelled != failed
+}

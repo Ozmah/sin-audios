@@ -1,0 +1,103 @@
+namespace fu_waudios.desktop
+
+test "startup blocks folder work and download until an explicit offer" {
+    let s = State {}
+    assert busy(s.phase)
+    assert command(mut s, .Folder("C:\\Audios")) is .None
+    assert s.folder.is_empty()
+    assert command(mut s, .Download) is .None
+    assert command(mut s, .Start) is .None
+    assert command(mut s, .Scan) is .None
+    assert command(mut s, .ToggleLanguage) is .None
+    assert !s.spanish && s.phase == .Checking
+}
+
+test "consent applies to one pinned model and cannot be replayed" {
+    let s = State {}
+    apply(mut s, model_update(.Download { next: .Silero, total_bytes: 1_241_056 }))
+    assert s.phase == .NeedDownload && s.bytes == 1_241_056
+    assert command(mut s, .Download) is .Some(.Download(.Silero))
+    assert s.phase == .Downloading
+    assert command(mut s, .Download) is .None
+    assert command(mut s, .Stop) is .None
+    assert s.phase == .Stopping
+    apply(mut s, .Offer(.Silero))
+    assert command(mut s, .Start) is .None
+    apply(mut s, .PhaseChanged(.ModelError))
+    assert command(mut s, .Retry) is .Some(.Check)
+    assert command(mut s, .Download) is .None
+}
+
+test "retry never bypasses verification and a missing receipt cannot enable Start" {
+    let s = State {}
+    apply(mut s, model_update(.BlockedHex))
+    assert s.phase == .EngineError
+    assert command(mut s, .Retry) is .Some(.Check)
+    assert command(mut s, .Retry) is .None
+    apply(mut s, model_update(.PrepareLocal))
+    assert s.phase == .ModelError
+    apply(mut s, model_update(.BlockedUnsafe))
+    assert s.phase == .ModelError
+    assert command(mut s, .Back) is .None
+    assert s.phase == .ModelError
+}
+
+test "review freezes the folder and stop waits for a worker acknowledgement" {
+    let s = State {}
+    apply(mut s, model_update(.Ready))
+    assert command(mut s, .Scan) is .None
+    let _ = command(mut s, .Folder("D:\\Notas"))
+    assert command(mut s, .Scan) is .Some(.Scan(_))
+    assert command(mut s, .Scan) is .None
+    apply(mut s, .Reviewed(4))
+    let _ = command(mut s, .Folder("D:\\Other"))
+    assert s.folder == "D:\\Notas"
+    assert command(mut s, .Start) is .Some(.Start)
+    assert command(mut s, .Start) is .None
+    let _ = command(mut s, .Stop)
+    assert command(mut s, .Resume) is .None
+    apply(mut s, .Counts(fu_waudios.batch.Progress { total: 4, index: 3, saved: 1, no_speech: 1, unreadable: 1 }))
+    assert s.phase == .Stopping
+    apply(mut s, .PhaseChanged(.Stopped))
+    assert command(mut s, .Resume) is .Some(.Resume)
+    assert s.saved == 1 && s.silence == 1 && s.unreadable == 1 && s.total == 4
+    apply(mut s, .PhaseChanged(.Finished))
+    let _ = command(mut s, .Back)
+    assert s.phase == .Home
+}
+
+test "empty scans and existing TXT never start a batch" {
+    let s = State {}
+    apply(mut s, .Reviewed(0))
+    assert s.phase == .Empty
+    assert command(mut s, .Start) is .None
+    apply(mut s, .PhaseChanged(.Conflicts))
+    assert command(mut s, .Start) is .None
+    assert command(mut s, .Resume) is .None
+    assert editable(s.phase)
+}
+
+test "a successful repair offers resume instead of losing a partially saved batch" {
+    let s = State { phase: .EngineError, total: 3, saved: 1 }
+    assert command(mut s, .Retry) is .Some(.Check)
+    assert after_setup(.Offer(.Silero), true) is .Offer(.Silero)
+    assert after_setup(.PhaseChanged(.ModelError), true) is .PhaseChanged(.ModelError)
+    assert after_setup(.PhaseChanged(.Home), false) is .PhaseChanged(.Home)
+    apply(mut s, after_setup(.PhaseChanged(.Home), true))
+    assert s.phase == .Stopped && s.saved == 1
+    assert command(mut s, .Start) is .None
+    assert command(mut s, .Resume) is .Some(.Resume)
+}
+
+test "write retry keeps counts and cleanup never repeats the last committed row" {
+    let s = State { phase: .WriteError, total: 3, saved: 1 }
+    assert command(mut s, .Resume) is .Some(.Resume)
+    assert s.saved == 1 && s.phase == .Running
+    apply(mut s, .PhaseChanged(.CleanupPending))
+    assert command(mut s, .Resume) is .Some(.Resume)
+    apply(mut s, .Counts(fu_waudios.batch.Progress { total: 3, index: 3, saved: 2, no_speech: 1, unreadable: 0 }))
+    apply(mut s, .PhaseChanged(.CleanupPending))
+    assert command(mut s, .Resume) is .None
+    let _ = command(mut s, .Back)
+    assert s.phase == .Home
+}

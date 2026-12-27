@@ -2,4 +2,24 @@ Package {
     name: "fu_waudios"
     version: "0.1.0"
     entry: "fu_waudios.main"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true },
+    ]
+    ffi: Ffi {
+        symbols: [
+            "GetModuleFileNameW",
+            "WinHttpCloseHandle",
+            "WinHttpConnect",
+            "WinHttpOpen",
+            "WinHttpOpenRequest",
+            "WinHttpQueryHeaders",
+            "WinHttpReadData",
+            "WinHttpReceiveResponse",
+            "WinHttpSendRequest",
+            "WinHttpSetOption",
+            "WinHttpSetTimeouts",
+        ]
+        windows: Link { libs: ["winhttp", "kernel32"] }
+    }
 }

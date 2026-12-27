@@ -1,0 +1,92 @@
+namespace fu_waudios.executable
+
+priv fn utf16_units(text: str) -> Vec<u16> {
+    let units = std.utf16.utf8_to_utf16(text)
+    units.push(0)
+    units
+}
+
+priv fn decode_text(text: str) -> Option<str> {
+    let units = utf16_units(text)
+    let capacity = units.len().to_u32()
+    decode_module_path(units.view_of(), capacity - 1, capacity)
+}
+
+priv fn assert_decoded(text: str) {
+    match decode_text(text) {
+        .Some(path) => assert path == text
+        .None => assert false
+    }
+}
+
+priv fn assert_rejected(text: str) {
+    assert decode_text(text) is .None
+}
+
+test "decodes small UTF-16 drive path fixture with length excluding NUL" {
+    let units: Vec<u16> = [0x0043, 0x003A, 0x005C, 0x0061, 0]
+    match decode_module_path(units.view_of(), 4, 5) {
+        .Some(path) => assert path == "C:\\a"
+        .None => assert false
+    }
+}
+
+test "decodes valid forward-slash mixed-separator and Unicode paths" {
+    assert_decoded("C:/Audios/nota.mp3")
+    assert_decoded("C:\\Audios/mi nota ñ\\canciones/🎵.mp3")
+    assert_decoded("C:\\Audios\\𝄞.mp3")
+}
+
+test "rejects invalid UTF-16 and embedded NUL" {
+    let unpaired_high: Vec<u16> = [0x0043, 0x003A, 0x005C, 0xD83C, 0]
+    assert decode_module_path(unpaired_high.view_of(), 4, 5) is .None
+    let unpaired_low: Vec<u16> = [0x0043, 0x003A, 0x005C, 0xDE00, 0]
+    assert decode_module_path(unpaired_low.view_of(), 4, 5) is .None
+    let high_then_ascii: Vec<u16> = [0x0043, 0x003A, 0x005C, 0xD83C, 0x0041, 0]
+    assert decode_module_path(high_then_ascii.view_of(), 5, 6) is .None
+    let embedded_nul: Vec<u16> = [0x0043, 0x003A, 0x005C, 0x0061, 0x0000, 0x0062, 0]
+    assert decode_module_path(embedded_nul.view_of(), 6, 7) is .None
+}
+
+test "enforces terminator and capacity limits" {
+    let units: Vec<u16> = [0x0043, 0x003A, 0x005C, 0x0061, 0]
+    assert decode_module_path(units.view_of(), 0, 5) is .None
+    assert decode_module_path(units.view_of(), 4, 0) is .None
+    assert decode_module_path(units.view_of(), 4, 4) is .None
+    assert decode_module_path(units.view_of(), 5, 5) is .None
+    assert decode_module_path(units.view_of(), 6, 5) is .None
+    assert decode_module_path(units.view_of(), 4, 6) is .None
+
+    let missing_terminator: Vec<u16> = [0x0043, 0x003A, 0x005C, 0x0061, 0x0062]
+    assert decode_module_path(missing_terminator.view_of(), 4, 5) is .None
+
+    let last_slot_terminator: Vec<u16> = [0x0043, 0x003A, 0x005C, 0x0061, 0]
+    match decode_module_path(last_slot_terminator.view_of(), 4, 5) {
+        .Some(path) => assert path == "C:\\a"
+        .None => assert false
+    }
+}
+
+test "rejects paths outside the accepted drive-file form" {
+    assert_rejected("")
+    assert_rejected("nota.mp3")
+    assert_rejected(".\\nota.mp3")
+    assert_rejected("\\nota.mp3")
+    assert_rejected("C:")
+    assert_rejected("C:nota.mp3")
+    assert_rejected("C:\\")
+    assert_rejected("c:/")
+    assert_rejected("C:\\Audios\\")
+    assert_rejected("C:/Audios/")
+    assert_rejected("\\\\server\\share\\nota.mp3")
+    assert_rejected("//server/share/nota.mp3")
+    assert_rejected("\\\\?\\C:\\nota.mp3")
+    assert_rejected("\\\\.\\PhysicalDrive0")
+    assert_rejected("C:\\Audios\\..\\nota.mp3")
+    assert_rejected("C:\\Audios\\.\\nota.mp3")
+    assert_rejected("C:\\Audios\\nota.mp3:stream")
+    assert_rejected("C:\\Audios\\CON")
+    assert_rejected("C:\\Audios\\nul.txt")
+    assert_rejected("C:\\Audios\\nota.")
+    assert_rejected("C:\\Audios\\nota ")
+}

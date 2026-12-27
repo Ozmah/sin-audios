@@ -1,0 +1,211 @@
+namespace fu_waudios.job
+
+priv fn missing_row(audio: str, txt: str) -> fu_waudios.audio_scan.Row {
+    fu_waudios.audio_scan.Row {
+        audio: audio.clone(),
+        txt: txt.clone(),
+        target: .Missing,
+    }
+}
+
+priv fn existing_row(audio: str, txt: str, stamp_path: str) -> fu_waudios.audio_scan.Row {
+    fu_waudios.audio_scan.Row {
+        audio: audio.clone(),
+        txt: txt.clone(),
+        target: .Existing(fu_waudios.txt_writer.Stamp {
+            path: stamp_path.clone(),
+            dev: 7,
+            inode: 42,
+            inode_hi: 3,
+            len: 100,
+            modified: std.time.Timestamp { ns: 1_000 },
+            changed: std.time.Timestamp { ns: 2_000 },
+        }),
+    }
+}
+
+priv fn unsafe_row(audio: str, txt: str) -> fu_waudios.audio_scan.Row {
+    fu_waudios.audio_scan.Row {
+        audio: audio.clone(),
+        txt: txt.clone(),
+        target: .Unsafe,
+    }
+}
+
+priv fn review_of(move rows: Vec<fu_waudios.audio_scan.Row>, existing_txt: u64) -> fu_waudios.audio_scan.Review {
+    fu_waudios.audio_scan.Review { rows, existing_txt }
+}
+
+test "Job.new rejects empty and inconsistent reviews" {
+    let no_rows: Vec<fu_waudios.audio_scan.Row> = []
+    let empty = review_of(move no_rows, 0)
+    assert Job.new(move empty, 1) is .None
+
+    let misleading_rows: Vec<fu_waudios.audio_scan.Row> = [
+        missing_row("C:\\Audios\\a.mp3", "C:\\Audios\\Transcripciones\\a.txt"),
+    ]
+    let misleading = review_of(move misleading_rows, 1)
+    assert Job.new(move misleading, 1) is .None
+}
+
+test "Job.new rejects any non-missing destination even with a lying zero count" {
+    let existing_rows: Vec<fu_waudios.audio_scan.Row> = [
+        missing_row("C:\\Audios\\a.mp3", "C:\\Audios\\Transcripciones\\a.txt"),
+        existing_row(
+            "C:\\Audios\\b.wav",
+            "C:\\Audios\\Transcripciones\\b.txt",
+            "C:\\Audios\\Transcripciones\\b.txt",
+        ),
+    ]
+    let existing = review_of(move existing_rows, 0)
+    assert Job.new(move existing, 1) is .None
+
+    let unsafe_rows: Vec<fu_waudios.audio_scan.Row> = [
+        missing_row("C:\\Audios\\a.mp3", "C:\\Audios\\Transcripciones\\a.txt"),
+        unsafe_row("C:\\Audios\\c.ogg", "C:\\Audios\\Transcripciones\\c.txt"),
+    ]
+    let unsafe = review_of(move unsafe_rows, 0)
+    assert Job.new(move unsafe, 1) is .None
+}
+
+test "Job.new accepts non-empty all-missing review and starts at zero progress" {
+    let review_rows: Vec<fu_waudios.audio_scan.Row> = [
+        missing_row("C:\\Audios\\a.mp3", "C:\\Audios\\Transcripciones\\a.txt"),
+        missing_row("C:\\Audios\\b.ogg", "C:\\Audios\\Transcripciones\\b.txt"),
+    ]
+    let review = review_of(move review_rows, 0)
+    match Job.new(move review, 7) {
+        .Some(job) => {
+            let p = job.progress()
+            assert p.total == 2
+            assert p.index == 0
+            assert p.saved == 0
+            assert p.no_speech == 0
+            assert p.unreadable == 0
+        }
+        .None => assert false
+    }
+}
+
+priv fn one_row() -> Result<Job, Step> {
+    let review = review_of([missing_row("C:\\Audios\\a.mp3", "C:\\Audios\\Transcripciones\\a.txt")], 0)
+    Job.new(move review, 3).ok_or(Step.EngineError)
+}
+
+priv fn next_row(mut job: Job) -> Result<fu_waudios.batch.Attempt, Step> {
+    let .Inspect(attempt) = begin(mut job, false) else { return .Err(.EngineError) }
+    .Ok(attempt)
+}
+
+test "stop before work is idempotent and resume inspects the same row" {
+    let job = one_row()?
+    let initial = job.progress()
+    assert begin(mut job, true) is .Done(.Stopped)
+    assert begin(mut job, true) is .Done(.Stopped)
+    assert job.progress() == initial
+    let attempt = next_row(mut job)?
+    assert attempt.index() == 0
+    assert inspected(mut job, attempt, false, false) is .Done(.Finished)
+    let p = job.progress()
+    assert p.total == 1 && p.index == 1 && p.saved == 0 && p.no_speech == 0 && p.unreadable == 1
+    assert begin(mut job, false) is .Done(.Finished)
+}
+
+test "stop after inspection takes priority over unreadable audio and transcription" {
+    let job = one_row()?
+    let first = next_row(mut job)?
+    assert inspected(mut job, first, false, true) is .Done(.Stopped)
+    let second = next_row(mut job)?
+    assert first.index() == second.index() && first.id() != second.id()
+    assert inspected(mut job, second, true, true) is .Done(.Stopped)
+    assert job.progress().index == 0
+}
+
+test "stop before publication preserves the row and rejects stale results after resume" {
+    let job = one_row()?
+    let first = next_row(mut job)?
+    assert inspected(mut job, first, true, false) is .Transcribe(_)
+    let text = fu_waudios.transcription.Transcript.new("  Hola\n")?
+    match accept(mut job, first, .Transcript(text)) {
+        .Publish(token, transcript) => assert token == first && transcript.text() == "  Hola\n"
+        _ => assert false
+    }
+    assert job.progress().saved == 0
+    assert cancel_write(mut job, first) == .Stopped
+    let second = next_row(mut job)?
+    assert accept(mut job, first, .NoSpeech) is .Done(.EngineError)
+    assert job.progress().index == 0
+    assert inspected(mut job, second, true, false) is .Transcribe(_)
+    assert accept(mut job, second, .NoSpeech) is .Done(.Finished)
+    assert job.progress().no_speech == 1 && job.progress().saved == 0
+}
+
+test "late cancellation discards a valid transcript without requesting a write" {
+    let job = one_row()?
+    let attempt = next_row(mut job)?
+    assert inspected(mut job, attempt, true, false) is .Transcribe(_)
+    let text = fu_waudios.transcription.Transcript.new("Hola")?
+    assert transcribed(mut job, attempt, .Transcript(text), true) is .Done(.Stopped)
+    assert job.progress().index == 0 && job.progress().saved == 0
+}
+
+test "publication failure blocks retry until the original destination is free" {
+    let job = one_row()?
+    let attempt = next_row(mut job)?
+    assert inspected(mut job, attempt, true, false) is .Transcribe(_)
+    let text = fu_waudios.transcription.Transcript.new("Hola")?
+    assert accept(mut job, attempt, .Transcript(text)) is .Publish(_, _)
+    assert written(mut job, attempt, .Err(.TargetAppeared)) == .WriteError
+    assert job.progress().index == 0 && job.progress().saved == 0
+    assert begin(mut job, false) is .Done(.WriteError)
+    assert job.batch.retry_attempt() is .Some(token) && token == attempt
+    assert destination_checked(mut job, attempt, false) is .Err(.WriteError)
+    assert begin(mut job, false) is .Done(.WriteError)
+    destination_checked(mut job, attempt, true)?
+    let retry = next_row(mut job)?
+    assert retry.index() == attempt.index() && retry.id() != attempt.id()
+    assert job.batch.retry_attempt() is .None
+}
+
+test "only confirmed files count including a commit with cleanup pending" {
+    let review = review_of([missing_row("a.mp3", "a.txt"), missing_row("b.mp3", "b.txt")], 0)
+    let job = Job.new(move review, 1).ok_or(Step.EngineError)?
+    for i in 0..2 {
+        let attempt = next_row(mut job)?
+        assert attempt.index() == i
+        assert inspected(mut job, attempt, true, false) is .Transcribe(_)
+        let text = fu_waudios.transcription.Transcript.new("Hola")?
+        assert accept(mut job, attempt, .Transcript(text)) is .Publish(_, _)
+        assert job.progress().saved == i
+        let status: fu_waudios.txt_writer.Written = if i == 0 { .Saved } else { .SavedCleanupPending }
+        let expected: Step = if i == 0 { .Advanced } else { .CleanupPending }
+        assert written(mut job, attempt, .Ok(status)) == expected
+        assert job.progress().saved == i + 1
+    }
+    assert begin(mut job, false) is .Done(.Finished)
+}
+
+test "engine failure never advances or requests publication" {
+    let job = one_row()?
+    let attempt = next_row(mut job)?
+    assert inspected(mut job, attempt, true, false) is .Transcribe(_)
+    assert accept(mut job, attempt, .Error(.EngineFailure)) is .Done(.EngineError)
+    assert begin(mut job, false) is .Done(.EngineError)
+    assert job.progress().index == 0
+    assert job.batch.retry_attempt() is .Some(token) && token == attempt
+    job.batch.models_revalidated(attempt)?
+    let retry = next_row(mut job)?
+    assert retry.index() == attempt.index() && retry.id() != attempt.id()
+}
+
+test "Step is copyable and equality-comparable" {
+    let first: Step = .Advanced
+    let copy = first
+    assert first == copy
+    let finished: Step = .Finished
+    let stopped: Step = .Stopped
+    let engine_error: Step = .EngineError
+    let write_error: Step = .WriteError
+    assert finished != stopped
+    assert engine_error != write_error
+}

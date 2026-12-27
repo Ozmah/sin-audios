@@ -1,0 +1,105 @@
+namespace fu_waudios.txt_writer
+
+priv fn test_path() -> str {
+    "C:\\Users\\Test\\Transcripciones\\nota.txt"
+}
+
+priv fn stamp_for(path: str) -> Stamp {
+    Stamp {
+        path: path.clone(),
+        dev: 7,
+        inode: 42,
+        inode_hi: 3,
+        len: 100,
+        modified: std.time.Timestamp { ns: 1_000 },
+        changed: std.time.Timestamp { ns: 2_000 },
+    }
+}
+
+priv fn test_stamp() -> Stamp {
+    stamp_for(test_path())
+}
+
+priv fn decide_existing(move current: Stamp) -> Action {
+    decide(test_path(), .Existing(current), Approval.Replace(test_stamp()))
+}
+
+test "missing target creates without consent but rejects stale replacement approval" {
+    let path = test_path()
+    let missing: Target = .Missing
+    let none: Approval = .None
+    assert decide(path, missing, none) is .Create
+    let stale = test_stamp()
+    assert decide(path, missing, Approval.Replace(stale)) is .Confirm
+}
+
+test "existing target requires explicit consent matching the exact snapshot" {
+    let path = test_path()
+    let existing: Target = .Existing(test_stamp())
+    let none: Approval = .None
+    assert decide(path, existing, none) is .Confirm
+    let current = test_stamp()
+    let approved = test_stamp()
+    assert decide(path, .Existing(current), Approval.Replace(approved)) is .Replace
+}
+
+test "approval is bound to the exact destination path" {
+    let path = test_path()
+    let other_path = "C:\\Users\\Test\\Transcripciones\\otra.txt"
+    let current_other = stamp_for(other_path)
+    let approved_here = test_stamp()
+    assert decide(path, .Existing(current_other), Approval.Replace(approved_here)) is .Confirm
+    let current_here = test_stamp()
+    let approved_other = stamp_for(other_path)
+    assert decide(path, .Existing(current_here), Approval.Replace(approved_other)) is .Confirm
+}
+
+test "any changed snapshot metadata asks reconfirmation" {
+    let len_changed = test_stamp()
+    len_changed.len = 101
+    assert decide_existing(move len_changed) is .Confirm
+    let modified_changed = test_stamp()
+    modified_changed.modified = std.time.Timestamp { ns: 1_001 }
+    assert decide_existing(move modified_changed) is .Confirm
+    let changed_changed = test_stamp()
+    changed_changed.changed = std.time.Timestamp { ns: 2_001 }
+    assert decide_existing(move changed_changed) is .Confirm
+    let dev_changed = test_stamp()
+    dev_changed.dev = 8
+    assert decide_existing(move dev_changed) is .Confirm
+    let inode_changed = test_stamp()
+    inode_changed.inode = 43
+    assert decide_existing(move inode_changed) is .Confirm
+    let inode_hi_changed = test_stamp()
+    inode_hi_changed.inode_hi = 4
+    assert decide_existing(move inode_hi_changed) is .Confirm
+    let path_changed = test_stamp()
+    path_changed.path = "C:\\Users\\Test\\Transcripciones\\otra.txt"
+    assert decide_existing(move path_changed) is .Confirm
+}
+
+test "unsafe targets are refused with or without approval" {
+    let path = test_path()
+    let unsafe_target: Target = .Unsafe
+    let none: Approval = .None
+    assert decide(path, unsafe_target, none) is .Refuse
+    let approved = test_stamp()
+    assert decide(path, unsafe_target, Approval.Replace(approved)) is .Refuse
+}
+
+test "destination must be a TXT file directly inside Transcripciones" {
+    let missing: Target = .Missing
+    let none: Approval = .None
+    assert decide("C:\\Users\\Test\\Otra\\nota.txt", missing, none) is .Refuse
+    assert decide("C:\\Users\\Test\\Transcripciones\\sub\\nota.txt", missing, none) is .Refuse
+    assert decide("C:\\Users\\Test\\transcripciones\\nota.txt", missing, none) is .Refuse
+    assert decide("C:\\Users\\Test\\Transcripciones\\nota.wav", missing, none) is .Refuse
+    assert decide("C:\\Users\\Test\\Transcripciones\\.txt", missing, none) is .Refuse
+    assert decide("C:\\Users\\Test\\Transcripciones\\nota.txt.", missing, none) is .Refuse
+    assert decide("C:\\Users\\Test\\Transcripciones\\nota.txt\\", missing, none) is .Refuse
+    assert decide("C:\\Users\\Test\\Transcripciones\\CON.txt", missing, none) is .Refuse
+    assert decide("C:\\Users\\Test\\Transcripciones\\nota.txt:stream", missing, none) is .Refuse
+    assert decide("Users\\Test\\Transcripciones\\nota.txt", missing, none) is .Refuse
+    assert decide("C:\\Users\\Test\\Transcripciones\\Mi nota ñ.TXT", missing, none) is .Create
+}
+

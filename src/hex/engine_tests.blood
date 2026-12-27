@@ -1,0 +1,71 @@
+namespace fu_waudios.engine
+
+test "pins Hex 3.9.1 digests names and size limits" {
+    assert ENGINE_DIR_NAME == "engine"
+    assert VERSION_DIR_NAME == "3.9.1"
+    assert LAUNCHER_NAME == "hex.com"
+    assert BINARY_NAME == "hex.exe"
+    assert CURRENT_VERSION_NAME == "current-version"
+    assert LAUNCHER_SHA256 == "95aba60a3acaedb0f4a2f64a52c854c828ea87e5f99b22ca2061b4fb9089f3d9"
+    assert BINARY_SHA256 == "846e22792cda7a24328d1e1812030f818f871e695b0f9fac3b6c66f8ed85d1e7"
+    assert LAUNCHER_SHA256.len() == 64 && std.enc.is_lower_hex(LAUNCHER_SHA256)
+    assert BINARY_SHA256.len() == 64 && std.enc.is_lower_hex(BINARY_SHA256)
+    assert LAUNCHER_LIMIT == 16_777_216
+    assert BINARY_LIMIT == 268_435_456
+}
+
+test "derives root and engine paths from the executable path" {
+    match root_directory("C:\\Apps\\fu_waudios.exe") {
+        .Some(root) => assert root == "C:\\Apps"
+        .None => assert false
+    }
+    match root_directory("D:\\Portable\\sub\\fu_waudios.exe") {
+        .Some(root) => assert root == "D:\\Portable\\sub"
+        .None => assert false
+    }
+    match root_directory("C:\\fu_waudios.exe") {
+        .Some(root) => assert root == "C:\\"
+        .None => assert false
+    }
+    match root_directory("C:/Apps/fu_waudios.exe") {
+        .Some(root) => assert root == "C:/Apps"
+        .None => assert false
+    }
+    let directory = engine_directory("C:\\Apps")
+    assert directory == "C:\\Apps\\engine\\3.9.1"
+    assert engine_directory("C:\\") == "C:\\engine\\3.9.1"
+    assert engine_path(directory, LAUNCHER_NAME) == "C:\\Apps\\engine\\3.9.1\\hex.com"
+    assert engine_path(directory, BINARY_NAME) == "C:\\Apps\\engine\\3.9.1\\hex.exe"
+    assert engine_path(directory, CURRENT_VERSION_NAME) == "C:\\Apps\\engine\\3.9.1\\current-version"
+}
+
+test "rejects unsafe executable path shapes" {
+    assert root_directory("fu_waudios.exe").is_none()
+    assert root_directory(".\\fu_waudios.exe").is_none()
+    assert root_directory("\\Apps\\fu_waudios.exe").is_none()
+    assert root_directory("C:fu_waudios.exe").is_none()
+    assert root_directory("C:\\Apps\\..\\fu_waudios.exe").is_none()
+    assert root_directory("\\\\server\\share\\fu_waudios.exe").is_none()
+    assert root_directory("\\\\?\\C:\\Apps\\fu_waudios.exe").is_none()
+    assert root_directory("C:\\Apps\\").is_none()
+    assert root_directory("C:\\").is_none()
+    assert root_directory("").is_none()
+}
+
+test "verified engine accessors return copies of launcher and root" {
+    match root_directory("C:\\Apps\\fu_waudios.exe") {
+        .Some(root) => {
+            let directory = engine_directory(root)
+            let launcher = engine_path(directory, LAUNCHER_NAME)
+            let launcher_stamp = std.sys.Stat { kind: .File, len: 10, modified: std.time.Timestamp { ns: 1 }, inode: 1, dev: 1, nlink: 1 }
+            let binary_stamp = std.sys.Stat { kind: .File, len: 20, modified: std.time.Timestamp { ns: 1 }, inode: 2, dev: 1, nlink: 1 }
+            let engine = Engine { launcher, root, launcher_stamp, binary_stamp }
+            assert engine.launcher() == "C:\\Apps\\engine\\3.9.1\\hex.com"
+            assert engine.root() == "C:\\Apps"
+            let first = engine.launcher()
+            assert first == engine.launcher()
+            assert engine.root() == "C:\\Apps"
+        }
+        .None => assert false
+    }
+}

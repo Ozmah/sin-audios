@@ -1,0 +1,41 @@
+namespace fu_waudios.directories
+
+/// Only a missing final component may be created. Ancestors must already exist.
+@derive(Copy, Eq)
+pub enum State { Ready, Missing, Unsafe }
+
+@derive(Copy, Eq)
+pub enum Failure { Unsafe, CreateFailed }
+
+priv fn classify(result: Result<std.sys.Stat, std.sys.IoError>) -> State {
+    match result {
+        .Ok(st) if st.kind == .Dir => .Ready
+        .Err(error) if error.kind is .NotFound => .Missing
+        _ => .Unsafe
+    }
+}
+
+pub fn inspect(path: str) -> State needs { std.sys.Fs } {
+    if !fu_waudios.windows_paths.is_drive_path(path) || std.path.is_sep_in(.Windows, path.byte(path.len() - 1)) {
+        return .Unsafe
+    }
+    let .Ok(parent) = (try std.path.parent_in(.Windows, path)) else { return .Unsafe }
+    if !fu_waudios.windows_paths.directory_safe(parent) { return .Unsafe }
+    classify(try std.sys.Fs.lstat(path))
+}
+
+/// A concurrent creator may win. Validate the whole chain even after a successful mkdir.
+priv fn create(path: str) -> Result<(), Failure> needs { std.sys.Fs } {
+    match (try std.sys.Fs.create_dir(path)) {
+        .Err(error) if !(error.kind is .Exists) => .Err(.CreateFailed)
+        _ => if fu_waudios.windows_paths.directory_safe(path) { .Ok(()) } else { .Err(.Unsafe) }
+    }
+}
+
+pub fn ensure_directory(path: str) -> Result<(), Failure> needs { std.sys.Fs } {
+    match inspect(path) {
+        .Ready => .Ok(())
+        .Missing => create(path)
+        .Unsafe => .Err(.Unsafe)
+    }
+}

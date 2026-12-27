@@ -1,0 +1,20 @@
+namespace fu_waudios.directories
+
+test "only a real directory is ready" {
+    let st = std.sys.Stat { kind: .Dir, len: 0, modified: std.time.Timestamp { ns: 0 }, inode: 1 }
+    assert classify(.Ok(st)) == .Ready
+    st.kind = .File
+    assert classify(.Ok(st)) == .Unsafe
+    st.kind = .Symlink
+    assert classify(.Ok(st)) == .Unsafe
+    st.kind = .Other
+    assert classify(.Ok(st)) == .Unsafe
+}
+
+test "only NotFound permits a mkdir attempt" {
+    assert classify(.Err(std.sys.io(.NotFound, ""))) == .Missing
+    assert classify(.Err(std.sys.io(.NotDir, ""))) == .Unsafe
+    assert classify(.Err(std.sys.io(.Denied, ""))) == .Unsafe
+    assert classify(.Err(std.sys.io(.Invalid, ""))) == .Unsafe
+    assert classify(.Err(std.sys.io(.Other { code: 50 }, ""))) == .Unsafe
+}

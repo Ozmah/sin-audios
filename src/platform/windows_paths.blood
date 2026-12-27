@@ -43,8 +43,8 @@ pub fn directory_safe(path: str) -> bool needs { std.sys.Fs } {
         .Some(prefixes) => prefixes
         .None => return false
     }
-    for prefix in prefixes {
-        let stat = std.sys.Fs.lstat(prefix) catch {
+    for end in prefixes {
+        let stat = std.sys.Fs.lstat(path[0..end]) catch {
             std.sys.IoError { .. } => return false
         }
         match stat.kind {
@@ -55,8 +55,8 @@ pub fn directory_safe(path: str) -> bool needs { std.sys.Fs } {
     true
 }
 
-/// Pure ordered directory prefixes from drive root through the final directory.
-priv fn directory_prefixes(path: str) -> Option<Vec<str>> {
+/// Prefix end offsets avoid retaining a quadratic number of path bytes.
+priv fn directory_prefixes(path: str) -> Option<Vec<u64>> {
     if !is_drive_path(path) {
         return .None
     }
@@ -72,11 +72,7 @@ priv fn directory_prefixes(path: str) -> Option<Vec<str>> {
     if n > 3 && !std.path.is_sep_in(.Windows, path.byte(n - 1)) {
         ends.push(n)
     }
-    let prefixes: Vec<str> = Vec.new()
-    for j in 0..ends.len() {
-        prefixes.push(path[0..ends[j]].to_owned())
-    }
-    .Some(prefixes)
+    .Some(ends)
 }
 
 /// Returns whether `name` is a safe single Windows file name component.

@@ -1,0 +1,111 @@
+namespace fu_waudios.integrity
+
+priv fn sample_stat(len: u64, nlink: u64) -> std.sys.Stat {
+    std.sys.Stat {
+        kind: .File,
+        len: len,
+        modified: std.time.Timestamp { ns: 100 },
+        dev: 7,
+        inode: 42,
+        nlink: nlink,
+    }
+}
+
+test "pins the shared verification read block" {
+    assert HASH_BLOCK == 1_048_576
+}
+
+test "rejects unsafe file path shapes" {
+    assert file_path_shape("C:\\Apps\\fu_waudios.exe")
+    assert !file_path_shape("fu_waudios.exe")
+    assert !file_path_shape(".\\fu_waudios.exe")
+    assert !file_path_shape("\\Apps\\fu_waudios.exe")
+    assert !file_path_shape("C:fu_waudios.exe")
+    assert !file_path_shape("C:\\Apps\\..\\fu_waudios.exe")
+    assert !file_path_shape("\\\\server\\share\\fu_waudios.exe")
+    assert !file_path_shape("\\\\?\\C:\\Apps\\fu_waudios.exe")
+    assert !file_path_shape("C:\\Apps\\")
+    assert !file_path_shape("C:\\")
+    assert !file_path_shape("")
+}
+
+test "size limits admit positive files up to 256 MiB exe and 16 MiB com" {
+    assert usable_size(1, 16_777_216)
+    assert usable_size(16_777_216, 16_777_216)
+    assert !usable_size(16_777_217, 16_777_216)
+    assert usable_size(1, 268_435_456)
+    assert usable_size(268_435_456, 268_435_456)
+    assert !usable_size(268_435_457, 268_435_456)
+    assert !usable_size(0, 16_777_216)
+    assert !usable_size(0, 268_435_456)
+}
+
+test "file shape requires a regular single-link identified bounded file" {
+    assert file_shape_ok(sample_stat(128, 1), 256)
+    assert file_shape_ok(sample_stat(256, 1), 256)
+    assert !file_shape_ok(sample_stat(257, 1), 256)
+    assert !file_shape_ok(sample_stat(0, 1), 256)
+    assert !file_shape_ok(sample_stat(128, 2), 256)
+    let directory = sample_stat(128, 1)
+    directory.kind = .Dir
+    assert !file_shape_ok(directory, 256)
+    let link = sample_stat(128, 1)
+    link.kind = .Symlink
+    assert !file_shape_ok(link, 256)
+    let other = sample_stat(128, 1)
+    other.kind = .Other
+    assert !file_shape_ok(other, 256)
+}
+
+test "absent volume or file identity cannot match even an identical snapshot" {
+    let st = sample_stat(123, 1)
+    st.dev = 0
+    assert !regular_single_link(st) && !same_snapshot(st, st)
+    st.dev = 7
+    st.inode = 0
+    assert !regular_single_link(st) && !same_snapshot(st, st)
+    st.inode_hi = 1
+    assert regular_single_link(st) && same_snapshot(st, st)
+}
+
+test "digest decision matches exact lowercase hex" {
+    let digest: [u8; 32] = b"0123456789abcdef0123456789abcdef"
+    let other: [u8; 32] = b"1123456789abcdef0123456789abcdef"
+    let expected = std.enc.hex_32(digest)
+    let expected_other = std.enc.hex_32(other)
+    assert expected.len() == 64 && std.enc.is_lower_hex(expected)
+    assert digest_matches(digest, expected)
+    assert !digest_matches(digest, expected_other)
+    assert !digest_matches(digest, "")
+    assert !digest_matches(digest, "deadbeef")
+    assert !digest_matches(digest, "95aba60a3acaedb0f4a2f64a52c854c828ea87e5f99b22ca2061b4fb9089f3d9")
+}
+
+test "snapshot identity compares file id links size and timestamps" {
+    let initial = sample_stat(123, 1)
+    let current = sample_stat(123, 1)
+    assert same_snapshot(initial, current)
+    current.inode = 43
+    assert !same_snapshot(initial, current)
+    current.inode = 42
+    current.inode_hi = 1
+    assert !same_snapshot(initial, current)
+    current.inode_hi = 0
+    current.dev = 8
+    assert !same_snapshot(initial, current)
+    current.dev = 7
+    current.modified = std.time.Timestamp { ns: 101 }
+    assert !same_snapshot(initial, current)
+    current.modified = std.time.Timestamp { ns: 100 }
+    current.changed = std.time.Timestamp { ns: 200 }
+    assert !same_snapshot(initial, current)
+    current.changed = std.time.Timestamp { ns: 0 }
+    current.len = 124
+    assert !same_snapshot(initial, current)
+    current.len = 123
+    current.nlink = 2
+    assert !same_snapshot(initial, current)
+    current.nlink = 1
+    current.kind = .Dir
+    assert !same_snapshot(initial, current)
+}

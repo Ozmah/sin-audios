@@ -5,7 +5,7 @@ priv fn assert_prefixes(path: str, expected: Vec<str>) {
         .Some(prefixes) => {
             assert prefixes.len() == expected.len()
             for i in 0..expected.len() {
-                assert prefixes[i] == expected[i]
+                assert path[0..prefixes[i]] == expected[i]
             }
         }
         .None => assert false

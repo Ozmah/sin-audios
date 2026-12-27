@@ -18,12 +18,13 @@ priv enum BuildError {
     InvalidAudioPath
 }
 
-/// Rejects drive roots and trailing separators for paths that name files (launcher and audio).
-priv fn is_file_path_shape(path: str) -> bool {
-    if !fu_waudios.windows_paths.is_drive_path(path) { return false }
-    let n = path.len()
-    if n <= 3 { return false }
-    !std.path.is_sep_in(.Windows, path.byte(n - 1))
+/// Trusted configuration for the bundled Hex executable layer.
+pub struct Config {
+    pub hex_path: str
+    pub root: str
+    pub system_root: str
+    pub temp_dir: str
+    pub timeout_ns: u64
 }
 
 /// Builds the pure Hex command from trusted configuration and an audio path.
@@ -32,36 +33,29 @@ priv fn is_file_path_shape(path: str) -> bool {
 /// (case-insensitive). All child paths are local absolute Windows paths. The child receives
 /// only a minimal environment, captures stdout and stderr independently, runs in `root` and
 /// never uses a shell or raw Windows argument string.
-priv fn build_command(
-    hex_path: str,
-    root: str,
-    system_root: str,
-    temp_dir: str,
-    timeout_ns: u64,
-    audio_path: str,
-) -> Result<std.sys.Command, BuildError> {
-    if !is_hex_launcher_path(hex_path) { return .Err(.InvalidHexPath) }
-    if !fu_waudios.windows_paths.is_drive_path(root) { return .Err(.InvalidRoot) }
-    if !fu_waudios.windows_paths.is_drive_path(system_root) { return .Err(.InvalidSystemRoot) }
-    if !fu_waudios.windows_paths.is_drive_path(temp_dir) { return .Err(.InvalidTempDir) }
-    if timeout_ns == 0 { return .Err(.ZeroTimeout) }
-    if !is_file_path_shape(audio_path) { return .Err(.InvalidAudioPath) }
-    let command = std.sys.command(hex_path)
+priv fn build_command(config: Config, audio_path: str) -> Result<std.sys.Command, BuildError> {
+    if !is_hex_launcher_path(config.hex_path) { return .Err(.InvalidHexPath) }
+    if !fu_waudios.windows_paths.is_drive_path(config.root) { return .Err(.InvalidRoot) }
+    if !fu_waudios.windows_paths.is_drive_path(config.system_root) { return .Err(.InvalidSystemRoot) }
+    if !fu_waudios.windows_paths.is_drive_path(config.temp_dir) { return .Err(.InvalidTempDir) }
+    if config.timeout_ns == 0 { return .Err(.ZeroTimeout) }
+    if !fu_waudios.integrity.file_path_shape(audio_path) { return .Err(.InvalidAudioPath) }
+    let command = std.sys.command(config.hex_path)
     std.sys.arg(mut command, "transcribe")
     std.sys.arg(mut command, audio_path)
     std.sys.arg(mut command, "--model")
     std.sys.arg(mut command, "parakeet_v3")
     std.sys.arg(mut command, "--json")
-    std.sys.in_dir(mut command, root)
-    std.sys.timeout(mut command, timeout_ns)
+    std.sys.in_dir(mut command, config.root)
+    std.sys.timeout(mut command, config.timeout_ns)
     command.stdout = .Capture
     command.stderr = .Capture
     command.raw_win_args = .None
     let env: Vec<str> = [
-        "SystemRoot=${system_root}",
-        "TEMP=${temp_dir}",
-        "TMP=${temp_dir}",
-        "HEX_APPLICATION_SUPPORT_DIR=${root}",
+        "SystemRoot=${config.system_root}",
+        "TEMP=${config.temp_dir}",
+        "TMP=${config.temp_dir}",
+        "HEX_APPLICATION_SUPPORT_DIR=${config.root}",
         "HEX_DISABLE_UPDATES=1",
     ]
     command.env = .Some(env)
@@ -106,22 +100,23 @@ priv fn classify_output(
 /// drive path form and components; it cannot distinguish mapped network drives or reparse
 /// points, so bootstrap must verify locality and non-reparse paths. Paths are still revalidated
 /// by `build_command` before every spawn.
-pub layer Transcriber.Hex(
-    move hex_path: str,
-    move root: str,
-    move system_root: str,
-    move temp_dir: str,
-    timeout_ns: u64,
-): fu_waudios.transcription.Transcriber needs { std.sys.Process } {
+pub layer Transcriber.Hex(engine: view fu_waudios.engine.Engine, move config: Config):
+    fu_waudios.transcription.Transcriber needs { std.sys.Fs, std.sys.Process } {
     fn transcribe(audio_path: str) -> fu_waudios.transcription.Outcome {
-        let command = match build_command(hex_path, root, system_root, temp_dir, timeout_ns, audio_path) {
+        if config.hex_path != engine.launcher() || config.root != engine.root() {
+            return .Error(.EngineFailure)
+        }
+        let command = match build_command(config, audio_path) {
             .Ok(command) => command
             .Err(.InvalidAudioPath) => return .Error(.UnreadableAudio)
             .Err(_) => return .Error(.EngineFailure)
         }
+        if !engine.intact() { return .Error(.EngineFailure) }
         let output = std.sys.run_bytes(command, OUTPUT_LIMIT) catch {
             std.sys.IoError { .. } => return .Error(.EngineFailure)
         }
+        // Never accept a child result after an observed change to the verified pair.
+        if !engine.intact() { return .Error(.EngineFailure) }
         let spawn_failed = output.spawn.is_some()
         classify_output(
             output.status,
@@ -134,7 +129,7 @@ pub layer Transcriber.Hex(
 }
 
 priv fn is_hex_launcher_path(path: str) -> bool {
-    if !is_file_path_shape(path) { return false }
+    if !fu_waudios.integrity.file_path_shape(path) { return false }
     match std.path.file_name_view_in(.Windows, path) {
         .Some(name) => std.text.eq_ignore_ascii_case(name.to_owned(), "hex.com")
         .None => false

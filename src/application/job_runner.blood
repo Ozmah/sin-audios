@@ -1,0 +1,53 @@
+namespace fu_waudios.job
+
+/// Called only after the worker has freshly verified the engine, models and receipt.
+pub fn Job.setup_verified(mut job: Job) -> Result<(), Step> needs { std.sys.Fs } {
+    let .Some(attempt) = job.batch.retry_attempt() else { return .Ok(()) }
+    match job.batch.state() {
+        .Interrupted => job.batch.models_revalidated(attempt).map_err { move _error => Step.EngineError }
+        .WriteFailed => {
+            let missing = destination_missing(job.review.rows[attempt.index()].txt)
+            destination_checked(mut job, attempt, missing)
+        }
+        _ => .Err(.EngineError)
+    }
+}
+
+priv fn destination_missing(path: str) -> bool needs { std.sys.Fs } {
+    let .Some(parent) = std.path.parent_view_in(.Windows, path) else { return false }
+    match fu_waudios.directories.inspect(parent) {
+        .Missing => true
+        .Ready => fu_waudios.txt_writer.inspect_target(path) is .Missing
+        .Unsafe => false
+    }
+}
+
+/// Execute one row. Only the worker samples cancellation or touches the filesystem.
+pub fn Job.step(mut job: Job, stop: std.sync.Atomic<bool>) -> Step
+    needs { std.sys.Fs, fu_waudios.transcription.Transcriber } {
+    loop (action: Action = begin(mut job, stop.load(.Acquire))) {
+        match move action {
+            .Inspect(attempt) => {
+                let regular = audio_is_regular(job.review.rows[attempt.index()].audio)
+                continue(inspected(mut job, attempt, regular, stop.load(.Acquire)))
+            }
+            .Transcribe(attempt) => {
+                let outcome = fu_waudios.transcription.Transcriber.transcribe(job.review.rows[attempt.index()].audio)
+                continue(transcribed(mut job, attempt, move outcome, stop.load(.Acquire)))
+            }
+            .Publish(attempt, transcript) => {
+                if stop.load(.Acquire) { return cancel_write(mut job, attempt) }
+                let result = fu_waudios.txt_writer.write(job.review.rows[attempt.index()].txt, transcript, .None)
+                return written(mut job, attempt, result)
+            }
+            .Done(step) => return step
+        }
+    }
+}
+
+priv fn audio_is_regular(audio: str) -> bool needs { std.sys.Fs } {
+    let .Some(parent) = std.path.parent_view_in(.Windows, audio) else { return false }
+    if !fu_waudios.windows_paths.directory_safe(parent) { return false }
+    let .Ok(stat) = (try std.sys.Fs.lstat(audio)) else { return false }
+    stat.kind is .File
+}

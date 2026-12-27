@@ -1,0 +1,114 @@
+namespace fu_waudios.engine
+
+/// Extracted Hex 3.9.1 engine layout beside the executable: `<root>\engine\3.9.1`.
+priv const ENGINE_DIR_NAME: str = "engine"
+priv const VERSION_DIR_NAME: str = "3.9.1"
+
+/// Pinned engine file names inside `engine/3.9.1/`.
+priv const LAUNCHER_NAME: str = "hex.com"
+priv const BINARY_NAME: str = "hex.exe"
+
+/// Marker Hex uses to redirect to another binary; its presence invalidates the layout.
+priv const CURRENT_VERSION_NAME: str = "current-version"
+
+/// Upper bounds for full SHA-256 verification.
+priv const LAUNCHER_LIMIT: u64 = 16_777_216
+priv const BINARY_LIMIT: u64 = 268_435_456
+
+/// Official Hex 3.9.1 Windows SHA-256 digests.
+priv const LAUNCHER_SHA256: str = "95aba60a3acaedb0f4a2f64a52c854c828ea87e5f99b22ca2061b4fb9089f3d9"
+priv const BINARY_SHA256: str = "846e22792cda7a24328d1e1812030f818f871e695b0f9fac3b6c66f8ed85d1e7"
+
+/// Verified Hex 3.9.1 engine located beside the executable.
+pub struct Engine {
+    priv launcher: str
+    priv root: str
+    priv launcher_stamp: std.sys.Stat
+    priv binary_stamp: std.sys.Stat
+}
+
+/// Absolute path to the verified `hex.com` launcher.
+pub fn Engine.launcher(engine: Engine) -> str {
+    engine.launcher.clone()
+}
+
+/// Absolute parent directory of the executable; holds `engine/` and `models/`.
+pub fn Engine.root(engine: Engine) -> str {
+    engine.root.clone()
+}
+
+/// Check the original verified pair again before every child process, without rehashing.
+pub fn Engine.intact(engine: Engine) -> bool needs { std.sys.Fs } {
+    let directory = engine_directory(engine.root)
+    fu_waudios.windows_paths.directory_safe(directory) && !current_version_present(directory) &&
+        fu_waudios.integrity.unchanged(engine.launcher_stamp, engine.launcher) &&
+        fu_waudios.integrity.unchanged(engine.binary_stamp, engine_path(directory, BINARY_NAME))
+}
+
+/// Absolute parent directory of an executable file path, or `None` for unsafe form.
+priv fn root_directory(exe_path: str) -> Option<str> {
+    if !fu_waudios.integrity.file_path_shape(exe_path) { return .None }
+    let .Some(parent_view) = std.path.parent_view_in(.Windows, exe_path) else { return .None }
+    let parent = parent_view.to_owned()
+    if !fu_waudios.windows_paths.is_drive_path(parent) { return .None }
+    .Some(parent)
+}
+
+/// Absolute Hex 3.9.1 directory: `<root>\engine\3.9.1`.
+priv fn engine_directory(root: str) -> str {
+    let engine = std.path.join_in(.Windows, root, ENGINE_DIR_NAME)
+    std.path.join_in(.Windows, engine, VERSION_DIR_NAME)
+}
+
+/// Absolute path for one entry inside the engine directory.
+priv fn engine_path(directory: str, name: str) -> str {
+    std.path.join_in(.Windows, directory, name)
+}
+
+/// True when `current-version` exists or cannot be proven absent; fails closed.
+priv fn current_version_present(directory: str) -> bool needs { std.sys.Fs } {
+    let marker = engine_path(directory, CURRENT_VERSION_NAME)
+    match (try std.sys.Fs.lstat(marker)) {
+        .Ok(_) => true,
+        .Err(error) if error.kind is .NotFound => false,
+        .Err(_) => true,
+    }
+}
+
+/// Verifies one engine file by size bound, no-follow open, identity, and full SHA-256.
+priv fn verify_file(path: str, expected: str, limit: u64) -> Option<std.sys.Stat> needs { std.sys.Fs } {
+    match fu_waudios.integrity.inspect(path, .Bounded(limit), expected) {
+        .Valid(stamp) => .Some(stamp),
+        _ => .None,
+    }
+}
+
+/// Verifies the bundled Hex 3.9.1 engine (`hex.com` and `hex.exe` under `<root>\engine\3.9.1`).
+///
+/// `exe_path` must be an absolute local Windows file path; `root` is its parent directory.
+/// Verification is read-only: nothing is downloaded, written, or executed. Both files must be
+/// single-link regular files with stable identity and exact pinned SHA-256 digests, their
+/// ancestor chain must contain only real directories, and no adjacent `current-version` marker
+/// may exist before or after hashing. The returned engine carries copies of the absolute
+/// launcher path and the executable's parent directory.
+pub fn inspect(exe_path: str) -> Option<Engine> needs { std.sys.Fs } {
+    let .Some(root) = root_directory(exe_path) else { return .None }
+    let directory = engine_directory(root)
+    if !fu_waudios.windows_paths.directory_safe(directory) || current_version_present(directory) {
+        return .None
+    }
+    let launcher = engine_path(directory, LAUNCHER_NAME)
+    let binary = engine_path(directory, BINARY_NAME)
+    let .Some(launcher_stamp) = verify_file(launcher, LAUNCHER_SHA256, LAUNCHER_LIMIT) else {
+        return .None
+    }
+    let .Some(binary_stamp) = verify_file(binary, BINARY_SHA256, BINARY_LIMIT) else {
+        return .None
+    }
+    let stable = !current_version_present(directory) &&
+        fu_waudios.windows_paths.directory_safe(directory) &&
+        fu_waudios.integrity.unchanged(launcher_stamp, launcher) &&
+        fu_waudios.integrity.unchanged(binary_stamp, binary)
+    if !stable { return .None }
+    .Some(Engine { launcher, root, launcher_stamp, binary_stamp })
+}

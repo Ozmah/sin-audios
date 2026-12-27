@@ -1,0 +1,192 @@
+namespace fu_waudios.models
+
+priv fn assert_download(action: Action, next: Model, total: u64) {
+    match action {
+        .Download { next: got, total_bytes } => {
+            assert got == next
+            assert total_bytes == total
+        }
+        _ => assert false
+    }
+}
+
+priv fn assert_model_path(exe_path: str, model: Model, expected: str) {
+    match model_path(exe_path, model) {
+        .Some(path) => assert path == expected
+        .None => assert false
+    }
+}
+
+priv fn hex_ok() -> HexReport {
+    HexReport { installed: true, verified: true, correct_path: true }
+}
+
+test "manifest pins exact file names urls and sizes" {
+    let parakeet = Model.Parakeet
+    let silero = Model.Silero
+    assert parakeet.filename() == "parakeet-tdt-0.6b-v3-Q8_0.gguf"
+    assert silero.filename() == "silero-vad-v6.2-F32.gguf"
+    assert parakeet.url() == "https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf/resolve/85ac09ea12fc4b1112fa76810059364bc6adc9de/parakeet-tdt-0.6b-v3-Q8_0.gguf"
+    assert silero.url() == "https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/resolve/a9b2d61c20ae4ddf3644edb34969e8185a485448/silero-vad-v6.2-F32.gguf"
+    assert parakeet.size() == 739_508_576
+    assert silero.size() == 1_241_056
+    assert total_bytes() == 740_749_632
+}
+
+test "manifest pins exact lowercase SHA-256 digests" {
+    let parakeet_model = Model.Parakeet
+    let silero_model = Model.Silero
+    let parakeet = parakeet_model.sha256()
+    let silero = silero_model.sha256()
+    assert parakeet == "5859f77944efcd8eafa23a6350731960b2b55b2203df51f319665c807d802cc7"
+    assert silero == "0d871a800c420fdd5d1b17a3aea4296d1c39608f0ff4a9295eb76457eb1c88e6"
+    assert parakeet.len() == 64 && std.enc.is_lower_hex(parakeet)
+    assert silero.len() == 64 && std.enc.is_lower_hex(silero)
+}
+
+test "paths stay in models beside the executable and reject unsafe forms" {
+    match models_directory("C:\\Apps\\fu_waudios.exe") {
+        .Some(directory) => assert directory == "C:\\Apps\\models"
+        .None => assert false
+    }
+    assert_model_path("C:\\Apps\\fu_waudios.exe", .Parakeet, "C:\\Apps\\models\\parakeet-tdt-0.6b-v3-Q8_0.gguf")
+    assert_model_path("C:\\Apps\\fu_waudios.exe", .Silero, "C:\\Apps\\models\\silero-vad-v6.2-F32.gguf")
+    assert_model_path("D:\\Portable\\fu_waudios.exe", .Parakeet, "D:\\Portable\\models\\parakeet-tdt-0.6b-v3-Q8_0.gguf")
+    assert_model_path("C:\\fu_waudios.exe", .Silero, "C:\\models\\silero-vad-v6.2-F32.gguf")
+    assert models_directory("fu_waudios.exe").is_none()
+    assert models_directory(".\\fu_waudios.exe").is_none()
+    assert models_directory("\\Apps\\fu_waudios.exe").is_none()
+    assert models_directory("C:fu_waudios.exe").is_none()
+    assert models_directory("C:\\Apps\\..\\fu_waudios.exe").is_none()
+    assert models_directory("\\\\server\\share\\fu_waudios.exe").is_none()
+    assert models_directory("\\\\?\\C:\\Apps\\fu_waudios.exe").is_none()
+    assert models_directory("C:\\Apps\\").is_none()
+    assert models_directory("C:\\").is_none()
+    assert models_directory("").is_none()
+    assert model_path("fu_waudios.exe", .Parakeet).is_none()
+}
+
+test "pending download selects next model and exact total bytes" {
+    assert pending_bytes(.Missing, .Missing) == 740_749_632
+    assert pending_bytes(.Valid, .Missing) == 1_241_056
+    assert pending_bytes(.Damaged, .Valid) == 739_508_576
+    assert pending_bytes(.Valid, .Damaged) == 1_241_056
+    assert pending_bytes(.Valid, .Valid) == 0
+    assert next_download(.Missing, .Missing) is .Some(.Parakeet)
+    assert next_download(.Damaged, .Valid) is .Some(.Parakeet)
+    assert next_download(.Valid, .Missing) is .Some(.Silero)
+    assert next_download(.Valid, .Valid) is .None
+}
+
+test "download policy notifies with model order and total bytes" {
+    assert_download(decide(.Missing, .Missing, true, hex_ok()), .Parakeet, 740_749_632)
+    assert_download(decide(.Damaged, .Valid, true, hex_ok()), .Parakeet, 739_508_576)
+    assert_download(decide(.Valid, .Missing, true, hex_ok()), .Silero, 1_241_056)
+    assert_download(decide(.Damaged, .Damaged, false, hex_ok()), .Parakeet, 740_749_632)
+}
+
+test "unsafe health blocks all downloads without network" {
+    let report = hex_ok()
+    assert decide(.Unsafe, .Valid, true, report) is .BlockedUnsafe
+    assert decide(.Valid, .Unsafe, true, report) is .BlockedUnsafe
+    assert decide(.Unsafe, .Missing, false, report) is .BlockedUnsafe
+    assert decide(.Missing, .Unsafe, true, report) is .BlockedUnsafe
+    assert decide(.Unsafe, .Unsafe, true, report) is .BlockedUnsafe
+    assert next_download(.Unsafe, .Missing) is .None
+    assert next_download(.Missing, .Unsafe) is .None
+    assert pending_bytes(.Unsafe, .Missing) == 0
+    assert pending_bytes(.Missing, .Unsafe) == 0
+}
+
+test "valid models without receipt prepare locally without downloading" {
+    let bad = HexReport { installed: false, verified: false, correct_path: false }
+    assert decide(.Valid, .Valid, false, bad) is .PrepareLocal
+    assert decide(.Valid, .Valid, false, hex_ok()) is .PrepareLocal
+}
+
+test "Hex receipt must match pinned bytes digest and exact Unix modification time" {
+    let valid = b"{\"bytes\":739508576,\"sha256\":\"5859f77944efcd8eafa23a6350731960b2b55b2203df51f319665c807d802cc7\",\"modified_ns\":123456700}"
+    assert matches_receipt(valid, 123456700)
+    assert !matches_receipt(valid, 123456701)
+    assert !matches_receipt(valid, -1)
+    assert !matches_receipt(b"{\"bytes\":739508576,\"sha256\":\"incorrect\",\"modified_ns\":123456700}", 123456700)
+    assert !matches_receipt(b"{\"bytes\":1,\"sha256\":\"5859f77944efcd8eafa23a6350731960b2b55b2203df51f319665c807d802cc7\",\"modified_ns\":123456700}", 123456700)
+    assert !matches_receipt(b"{}", 0)
+}
+
+test "ready requires installed verified hex at the correct path" {
+    assert hex_ready(hex_ok())
+    assert !hex_ready(HexReport { installed: false, verified: true, correct_path: true })
+    assert !hex_ready(HexReport { installed: true, verified: false, correct_path: true })
+    assert !hex_ready(HexReport { installed: true, verified: true, correct_path: false })
+    assert decide(.Valid, .Valid, true, HexReport { installed: false, verified: true, correct_path: true }) is .BlockedHex
+    assert decide(.Valid, .Valid, true, HexReport { installed: true, verified: false, correct_path: true }) is .BlockedHex
+    assert decide(.Valid, .Valid, true, HexReport { installed: true, verified: true, correct_path: false }) is .BlockedHex
+    assert decide(.Valid, .Valid, true, hex_ok()) is .Ready
+}
+
+test "receipt JSON preserves exact pinned fields and Unix nanosecond timestamp" {
+    let modified: i64 = 1_735_689_600_123_456_789
+    let encoded = receipt_payload(modified) ?? ""
+    assert receipt_payload(-1).is_none()
+    assert encoded.contains("\"bytes\":739508576")
+    assert encoded.contains("\"sha256\":\"5859f77944efcd8eafa23a6350731960b2b55b2203df51f319665c807d802cc7\"")
+    assert encoded.contains("\"modified_ns\":1735689600123456789")
+    let encoded_bytes = std.bytes.of_str(encoded)
+    assert matches_receipt(encoded_bytes.view_of(), modified)
+    assert !matches_receipt(encoded_bytes.view_of(), modified + 1)
+    let exact = b"{\"bytes\":739508576,\"sha256\":\"5859f77944efcd8eafa23a6350731960b2b55b2203df51f319665c807d802cc7\",\"modified_ns\":1735689600123456789}"
+    assert matches_receipt(exact, modified)
+    assert !matches_receipt(exact, modified - 1)
+    assert !recognized_sidecar(b"{\"bytes\":739508576,\"sha256\":\"5859f77944efcd8eafa23a6350731960b2b55b2203df51f319665c807d802cc7\",\"modified_ns\":1735689600123456789,\"extra\":0}")
+}
+
+test "a receipt requires a bounded nonempty regular file with a unique identity" {
+    let st = std.sys.Stat {
+        kind: .File, len: 1, modified: std.time.Timestamp { ns: 1 }, dev: 7, inode: 42, nlink: 1,
+    }
+    assert receipt_shape(st)
+    st.len = 0
+    assert !receipt_shape(st)
+    st.len = RECEIPT_LIMIT
+    assert receipt_shape(st)
+    st.len += 1
+    assert !receipt_shape(st)
+    st.len = 100
+    st.nlink = 2
+    assert !receipt_shape(st)
+    st.nlink = 1
+    st.kind = .Symlink
+    assert !receipt_shape(st)
+    st.kind = .File
+    st.dev = 0
+    assert !receipt_shape(st)
+}
+
+test "receipt plan blocks unrecognized sidecars and negative timestamps" {
+    let valid = b"{\"bytes\":739508576,\"sha256\":\"5859f77944efcd8eafa23a6350731960b2b55b2203df51f319665c807d802cc7\",\"modified_ns\":123456700}"
+    let stale = b"{\"bytes\":739508576,\"sha256\":\"5859f77944efcd8eafa23a6350731960b2b55b2203df51f319665c807d802cc7\",\"modified_ns\":123456701}"
+    let wrong_bytes = b"{\"bytes\":1,\"sha256\":\"5859f77944efcd8eafa23a6350731960b2b55b2203df51f319665c807d802cc7\",\"modified_ns\":123456700}"
+    let wrong_sha = b"{\"bytes\":739508576,\"sha256\":\"incorrect\",\"modified_ns\":123456700}"
+    let malformed = b"not json"
+    assert receipt_plan(false, b"{}", 123456700) is .Create
+    assert receipt_plan(false, b"{}", -1) is .Block
+    assert receipt_plan(true, valid, 123456700) is .Keep
+    assert receipt_plan(true, valid, 123456701) is .Replace
+    assert receipt_plan(true, valid, -1) is .Block
+    assert receipt_plan(true, stale, 123456700) is .Replace
+    assert receipt_plan(true, wrong_bytes, 123456700) is .Block
+    assert receipt_plan(true, wrong_sha, 123456700) is .Block
+    assert receipt_plan(true, malformed, 123456700) is .Block
+    assert receipt_plan(true, b"{}", 123456700) is .Block
+    assert recognized_sidecar(valid)
+    assert !recognized_sidecar(wrong_bytes)
+}
+
+test "successful cleanup never means the receipt was published" {
+    assert !publish_confirmed(false, true, true)
+    assert !publish_confirmed(false, true, false)
+    assert !publish_confirmed(true, false, true)
+    assert !publish_confirmed(true, true, false)
+    assert publish_confirmed(true, true, true)
+}

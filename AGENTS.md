@@ -15,15 +15,18 @@ Operational guide for subagents implementing and testing fu-waudios.
 - With `package.lock`, preserve it and use only verified frozen commands, using real entry values:
   - `blood --frozen check`
   - `blood --frozen lint --dead --entry <real-entry>`
-  - `blood --frozen test fu_waudios.transcription --engine vm` (core unit example)
+  - `blood --frozen test fu_waudios.job -k 'fu_waudios.job.' --list`
+  - `blood --frozen test fu_waudios.job -k 'fu_waudios.job.' --engine vm`
   - `blood --frozen build <real-entry> -o <absolute-windows-path>`
 - Never invent the package name or entry point.
-- For unit tests, explicitly select the pertinent unit namespace on every invocation and run exclusively with `--engine vm`; never use a Windows file path over WSL, automatic engine selection, or a generic all-tests invocation.
-- Verify selection without executing with `blood --frozen test fu_waudios.transcription --list` (listing example); never combine `--list` with `--engine`.
-- Keep integration/host tests in separate files with namespaces distinct from unit ones and out of unit runs.
-- If the VM rejects an effect, report and stop; fallback to native/auto is forbidden, and tests must not be weakened to pass.
-- Native integration, guard, binary execution, and real-OS tests are outside the normal flow and require specific prior authorization.
 - On security alerts or blocks, permission denials, or launch errors (EIO), stop and report without retries, privilege elevation, or disabling protections.
+
+## Test policy
+- Run each unit namespace once with its matching `-k '<namespace>.'` filter. First use `--list` alone and verify all intended direct tests are selected and no integration tests are included. Then run with `--engine vm`. Never use file paths over WSL, generic all-tests invocations, or automatic engine selection.
+- Only the exact VM refusal `host effects require native execution` is non-blocking for other namespaces. Record each affected test and the diagnostic, then continue. A refusal is **not a pass**. Never weaken, omit or relabel a test to make the suite green.
+- Stop on failed assertions, other refusals, missing tests, unexpected exits or security events. A nonzero exit alone never identifies a VM refusal. Reconcile selected, passed, failed, skipped and refused counts per namespace.
+- A development checkpoint requires passing `check` and `lint --dead`, zero failed or skipped unit tests and a complete accounting of any VM refusals. Report incomplete coverage explicitly. Revisit refusals on each toolchain upgrade.
+- Keep host tests in `tests/integration/` under distinct namespaces. No automatic native fallback. Native tests (including Linux/WSL), guard, builds, binary execution and real-OS checks require specific prior authorization. The Zed LSP installation is not an approved test runner. Linux results cannot validate Windows integration.
 
 ## Product constraints
 - Core audio processing is independent of UI, folders, and TXT files.

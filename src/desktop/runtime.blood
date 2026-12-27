@@ -1,0 +1,60 @@
+namespace fu_waudios.desktop
+
+/// Capture process environment on the owner thread. Workers receive immutable data.
+pub struct Launch {
+    pub exe: str
+    pub system: str
+    pub temp: str
+}
+
+priv fn shell(s: State, mut sh: ui.app.Shell<u64, Msg>) {
+    sh.window(1, "fu-waudios", 720.0, 620.0)
+    if busy(s.phase) { sh.every("worker", std.time.millis(80), .Tick) }
+}
+
+priv fn dispatch(
+    mut s: State, move msg: Msg, requests: std.sync.Channel<Request>, updates: std.sync.Channel<Update>,
+    stop: std.sync.Atomic<bool>, received: std.sync.Atomic<u64>,
+) {
+    if msg is .Tick {
+        if s.phase == .Downloading { s.received = received.load(.Acquire) }
+        for _ in 0..32 {
+            let .Ok(update) = updates.try_recv() else { break }
+            apply(mut s, update)
+        }
+        return
+    }
+    let action = command(mut s, move msg)
+    if s.phase == .Stopping { stop.store(true, .Release) }
+    let .Some(request) = move action else { return }
+    stop.store(false, .Release)
+    received.store(0, .Release)
+    if requests.try_send(move request) is .Err(_) { s.phase = .EngineError }
+}
+
+/// The worker owns all paths, plans and transcripts except for the input folder.
+pub fn run(launch: Launch) -> u8 needs {
+    ui.WindowHost, std.tasks.Tasks, std.sys.Fs, std.sys.Process, fu_waudios.winhttp.WinHttp
+} {
+    let requests = std.sync.Channel.new<Request>(1)
+    let updates = std.sync.Channel.new<Update>(32)
+    let stop = std.sync.Atomic.new(false)
+    let received = std.sync.Atomic.new(0u64)
+    let runner = ui.app.Runner.open<u64, Msg>()
+    defer runner.close()
+    let state = State {}
+    let _ = requests.try_send(.Check)
+    scope {
+        let worker = fork { work(launch, requests, updates, stop, received) }
+        while (runner.next(mut state, shell, draw, { mut s, move msg, mut _cmds =>
+            dispatch(mut s, move msg, requests, updates, stop, received)
+        })) {}
+        stop.store(true, .Release)
+        requests.close()
+        updates.close()
+        worker.join_ok()
+    }
+    requests.release()
+    updates.release()
+    if runner.open_error_count() > 0 { 2 } else { 0 }
+}

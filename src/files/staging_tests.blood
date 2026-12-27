@@ -1,0 +1,14 @@
+namespace fu_waudios.staging
+
+test "a staging name alone never authorizes publication or removal" {
+    let id = std.sys.FileId { dev: 7, low: 42, high: 2 }
+    let st = std.sys.Stat {
+        kind: .File, len: 3, modified: std.time.Timestamp { ns: 10 }, dev: 7, inode: 42, inode_hi: 2, nlink: 1,
+    }
+    assert owned_temp(st, id)
+    st.inode_hi = 3
+    assert !owned_temp(st, id)
+    st.inode_hi = 2
+    st.kind = .Symlink
+    assert !owned_temp(st, id)
+}

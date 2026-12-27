@@ -1,0 +1,263 @@
+namespace fu_waudios.models
+
+/// Pinned model file names installed beside the executable under `models/`.
+priv const PARAKEET_FILENAME: str = "parakeet-tdt-0.6b-v3-Q8_0.gguf"
+priv const SILERO_FILENAME: str = "silero-vad-v6.2-F32.gguf"
+
+/// Pinned download locations for Hex 3.9.1 models.
+priv const PARAKEET_URL: str = "https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf/resolve/85ac09ea12fc4b1112fa76810059364bc6adc9de/parakeet-tdt-0.6b-v3-Q8_0.gguf"
+priv const SILERO_URL: str = "https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/resolve/a9b2d61c20ae4ddf3644edb34969e8185a485448/silero-vad-v6.2-F32.gguf"
+
+/// Pinned model sizes in bytes.
+priv const PARAKEET_SIZE: u64 = 739_508_576
+priv const SILERO_SIZE: u64 = 1_241_056
+
+/// Pinned lowercase SHA-256 digests.
+priv const PARAKEET_SHA256: str = "5859f77944efcd8eafa23a6350731960b2b55b2203df51f319665c807d802cc7"
+priv const SILERO_SHA256: str = "0d871a800c420fdd5d1b17a3aea4296d1c39608f0ff4a9295eb76457eb1c88e6"
+
+/// Model artifact used by the bundled Hex 3.9.1 engine.
+@derive(Copy, Eq)
+pub enum Model {
+    Parakeet
+    Silero
+}
+
+/// Pinned file name within the executable-adjacent `models/` directory.
+pub fn Model.filename(model: Model) -> str {
+    match model {
+        .Parakeet => PARAKEET_FILENAME
+        .Silero => SILERO_FILENAME
+    }
+}
+
+/// Pinned download URL for the model artifact.
+pub fn Model.url(model: Model) -> str {
+    match model {
+        .Parakeet => PARAKEET_URL
+        .Silero => SILERO_URL
+    }
+}
+
+/// Pinned exact byte size.
+pub fn Model.size(model: Model) -> u64 {
+    match model {
+        .Parakeet => PARAKEET_SIZE
+        .Silero => SILERO_SIZE
+    }
+}
+
+/// Pinned lowercase SHA-256 digest.
+pub fn Model.sha256(model: Model) -> str {
+    match model {
+        .Parakeet => PARAKEET_SHA256
+        .Silero => SILERO_SHA256
+    }
+}
+
+/// Local file classification produced by `inspect_file`.
+@derive(Copy, Eq)
+pub enum Health {
+    Valid
+    Missing
+    Damaged
+    Unsafe
+}
+
+/// Report from the Hex layer about the bundled engine installation.
+@derive(Copy, Eq)
+pub struct HexReport {
+    pub installed: bool
+    pub verified: bool
+    pub correct_path: bool
+}
+
+/// Pure startup/download decision.
+@derive(Copy, Eq)
+pub enum Action {
+    Ready
+    PrepareLocal
+    Download { next: Model, total_bytes: u64 }
+    BlockedUnsafe
+    BlockedHex
+}
+
+/// True when the artifact needs a download.
+priv fn pending(health: Health) -> bool {
+    health is .Missing || health is .Damaged
+}
+
+/// Sum of both pinned model sizes.
+pub fn total_bytes() -> u64 {
+    let parakeet = Model.Parakeet
+    let silero = Model.Silero
+    parakeet.size() + silero.size()
+}
+
+/// Next model to fetch, or `None` when blocked or no download is needed.
+///
+/// `Unsafe` on either model blocks all downloads. `Missing` and `Damaged` request a download
+/// of that artifact, Parakeet before Silero.
+pub fn next_download(parakeet: Health, silero: Health) -> Option<Model> {
+    if parakeet is .Unsafe || silero is .Unsafe { return .None }
+    if pending(parakeet) { return .Some(.Parakeet) }
+    if pending(silero) { return .Some(.Silero) }
+    .None
+}
+
+/// Total bytes needed for all `Missing` or `Damaged` models; zero when `Unsafe` blocks.
+pub fn pending_bytes(parakeet: Health, silero: Health) -> u64 {
+    match next_download(parakeet, silero) {
+        .Some(.Parakeet) if pending(silero) => total_bytes()
+        .Some(model) => model.size()
+        .None => 0
+    }
+}
+
+/// True only when Hex is reported installed, verified, and at the expected path.
+pub fn hex_ready(report: HexReport) -> bool {
+    report.installed && report.verified && report.correct_path
+}
+
+/// Pure startup and download policy.
+///
+/// `receipt_valid` is true only when the local install receipt is valid for the pinned
+/// manifest. Valid files without a valid receipt prepare local state without downloading.
+/// `Unsafe` blocks before any download. `Ready` additionally requires `hex_ready(report)`.
+pub fn decide(parakeet: Health, silero: Health, receipt_valid: bool, report: HexReport) -> Action {
+    if parakeet is .Unsafe || silero is .Unsafe { return .BlockedUnsafe }
+    if next_download(parakeet, silero) is .Some(next) {
+        return .Download { next, total_bytes: pending_bytes(parakeet, silero) }
+    }
+    if !receipt_valid { return .PrepareLocal }
+    if !hex_ready(report) { return .BlockedHex }
+    .Ready
+}
+
+priv struct Verified {
+    directory: str
+    parakeet: str
+    silero: str
+    receipt: str
+    vad: Inspection
+    acoustic: Inspection
+    modified: i64
+    receipt_stat: Option<std.sys.Stat>
+    plan: ReceiptPlan
+}
+
+priv fn scan(exe_path: str, report: HexReport) -> Result<Verified, Action> needs { std.sys.Fs } {
+    let .Some(directory) = models_directory(exe_path) else { return .Err(.BlockedUnsafe) }
+    match fu_waudios.directories.inspect(directory) {
+        .Ready => {}
+        .Missing => return .Err(decide(.Missing, .Missing, false, report)),
+        .Unsafe => return .Err(.BlockedUnsafe),
+    }
+    let parakeet = std.path.join_in(.Windows, directory, Model.Parakeet.filename())
+    let silero = std.path.join_in(.Windows, directory, Model.Silero.filename())
+    let receipt = sidecar_path(parakeet)
+    let receipt_stat: Option<std.sys.Stat> = match observe_receipt(receipt) {
+        .Present(stat) => .Some(stat),
+        .Missing => .None,
+        .Unsafe => return .Err(.BlockedUnsafe),
+    }
+    let vad = inspect_file(.Silero, silero)
+    let acoustic = inspect_file(.Parakeet, parakeet)
+    if vad.health != .Valid || acoustic.health != .Valid {
+        return .Err(decide(acoustic.health, vad.health, false, report))
+    }
+    let .Some(modified) = acoustic.modified_ns() else { return .Err(.BlockedUnsafe) }
+    let data = match receipt_stat {
+        .Some(stamp) => {
+            let .Some(value) = read_stable_receipt(receipt, stamp) else { return .Err(.BlockedUnsafe) }
+            value
+        }
+        .None => std.bytes.Bytes.new(),
+    }
+    let unchanged = fu_waudios.windows_paths.directory_safe(directory) &&
+        vad.unchanged(silero) && acoustic.unchanged(parakeet)
+    if !unchanged { return .Err(.BlockedUnsafe) }
+    let plan = receipt_plan(receipt_stat.is_some(), data.view_of(), modified)
+    if plan == .Block { return .Err(.BlockedUnsafe) }
+    .Ok(Verified { directory, parakeet, silero, receipt, vad, acoustic, modified, receipt_stat, plan })
+}
+
+/// Read-only startup check. A missing models directory is expected on first run.
+pub fn assess(exe_path: str, report: HexReport) -> Action needs { std.sys.Fs } {
+    let checked = match scan(exe_path, report) {
+        .Ok(value) => value,
+        .Err(action) => return action,
+    }
+    decide(checked.acoustic.health, checked.vad.health, checked.plan is .Keep, report)
+}
+
+/// Same startup check as `assess`, but may create or repair only the local Parakeet receipt.
+///
+/// Both models are fully verified by size and SHA-256 before any write. A missing receipt is
+/// published with no-clobber `link_os`; only a recognizable stale sidecar is replaced with
+/// `rename_os`. Published content is reread bounded and revalidated against both snapshots
+/// before returning `.Ready`. No engine process is invoked.
+pub fn prepare(exe_path: str, report: HexReport) -> Action needs { std.sys.Fs } {
+    if !hex_ready(report) { return .BlockedHex }
+    let checked = match scan(exe_path, report) {
+        .Ok(value) => value,
+        .Err(action) => return action,
+    }
+    if !publish_planned(checked) { return .BlockedUnsafe }
+    decide(checked.acoustic.health, checked.vad.health, true, report)
+}
+
+/// Pure `models/` directory beside the absolute executable path; never uses cwd.
+///
+/// Requires a local drive-form executable file path such as `C:\\Apps\\fu_waudios.exe`.
+pub fn models_directory(exe_path: str) -> Option<str> {
+    if !fu_waudios.integrity.file_path_shape(exe_path) { return .None }
+    let .Some(parent_view) = std.path.parent_view_in(.Windows, exe_path) else { return .None }
+    let parent = parent_view.to_owned()
+    if !fu_waudios.windows_paths.is_drive_path(parent) { return .None }
+    .Some(std.path.join_in(.Windows, parent, "models"))
+}
+
+/// Pure path for one model file under `models/` beside `exe_path`.
+pub fn model_path(exe_path: str, model: Model) -> Option<str> {
+    models_directory(exe_path).map { move directory =>
+        std.path.join_in(.Windows, directory, model.filename())
+    }
+}
+
+/// Bind a health result to the exact file checked, including its change timestamp.
+pub struct Inspection {
+    pub health: Health
+    priv stamp: Option<std.sys.Stat>
+}
+
+pub fn Inspection.unchanged(inspection: Inspection, path: str) -> bool needs { std.sys.Fs } {
+    match inspection.stamp {
+        .Some(stamp) => fu_waudios.integrity.unchanged(stamp, path),
+        .None => false,
+    }
+}
+
+priv fn Inspection.modified_ns(inspection: Inspection) -> Option<i64> {
+    match inspection.stamp {
+        .Some(stamp) => .Some(stamp.modified.ns),
+        .None => .None,
+    }
+}
+
+/// Classifies one local model file without following links and without reading it whole.
+///
+/// `path` may be any absolute temporary path; `model` supplies the pinned size and digest.
+/// `Missing`: lstat reports `NotFound`. `Damaged`: regular file with wrong pinned size or
+/// SHA-256. `Unsafe`: unsafe path form, trailing separator, symlink or other non-regular file,
+/// non-directory parent chain, descriptor identity/size mismatch, changed size, or I/O error.
+/// `Valid`: regular file opened with `ReadNonBlockNoFollow` whose descriptor matches the lstat
+/// identity and pinned size, whose streamed incremental SHA-256 matches, and whose EOF is exact.
+pub fn inspect_file(model: Model, path: str) -> Inspection needs { std.sys.Fs } {
+    match fu_waudios.integrity.inspect(path, .Exact(model.size()), model.sha256()) {
+        .Valid(stamp) => Inspection { health: .Valid, stamp: .Some(stamp) },
+        .Damaged(stamp) => Inspection { health: .Damaged, stamp: .Some(stamp) },
+        .Missing => Inspection { health: .Missing, stamp: .None },
+        .Unsafe => Inspection { health: .Unsafe, stamp: .None },
+    }
+}

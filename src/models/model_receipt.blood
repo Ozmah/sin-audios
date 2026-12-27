@@ -1,0 +1,197 @@
+namespace fu_waudios.models
+
+/// Bound for reading and validating the local Parakeet receipt sidecar.
+priv const RECEIPT_LIMIT: u64 = 4096
+
+/// Hex 3.9.1 binds the Parakeet receipt to the file's Unix modification time.
+/// A receipt is never a substitute for hashing the model on every startup.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+priv struct Receipt {
+    bytes: u64
+    sha256: str
+    modified_ns: u64
+}
+
+/// Pure decision for the local Parakeet receipt sidecar.
+@derive(Copy, Eq)
+priv enum ReceiptPlan {
+    Keep
+    Create
+    Replace
+    Block
+}
+
+/// Shape observed at the receipt path.
+priv enum ReceiptState {
+    Missing
+    Present(std.sys.Stat)
+    Unsafe
+}
+
+priv fn decode_receipt(data: [u8]) -> Option<Receipt> {
+    (try std.json.decode_bytes<Receipt>(data)).ok()
+}
+
+priv fn pinned_receipt(receipt: Receipt) -> bool {
+    let model = Model.Parakeet
+    receipt.bytes == model.size() && receipt.sha256 == model.sha256()
+}
+
+priv fn pinned_sidecar(data: [u8]) -> Option<Receipt> {
+    let .Some(receipt) = decode_receipt(data) else { return .None }
+    if pinned_receipt(receipt) { .Some(receipt) } else { .None }
+}
+
+priv fn recognized_sidecar(data: [u8]) -> bool {
+    pinned_sidecar(data) is .Some(_)
+}
+
+priv fn matches_receipt(data: [u8], modified: i64) -> bool {
+    if modified < 0 { return false }
+    let stamp = modified.to_u64()
+    match pinned_sidecar(data) {
+        .Some(receipt) => receipt.modified_ns == stamp,
+        .None => false,
+    }
+}
+
+priv fn receipt_plan(present: bool, data: [u8], modified: i64) -> ReceiptPlan {
+    if modified < 0 { return .Block }
+    if !present { return .Create }
+    let stamp = modified.to_u64()
+    match pinned_sidecar(data) {
+        .Some(receipt) if receipt.modified_ns == stamp => .Keep,
+        .Some(_) => .Replace,
+        .None => .Block,
+    }
+}
+
+priv fn receipt_payload(modified: i64) -> Option<str> {
+    if modified < 0 { return .None }
+    let receipt = Receipt {
+        bytes: Model.Parakeet.size()
+        sha256: Model.Parakeet.sha256()
+        modified_ns: modified.to_u64()
+    }
+    .Some(std.json.encode<Receipt>(receipt))
+}
+
+priv fn sidecar_path(model_file: str) -> str {
+    "${model_file}.verified.json"
+}
+
+priv fn receipt_len_ok(len: u64) -> bool {
+    len > 0 && len <= RECEIPT_LIMIT
+}
+
+/// A receipt sidecar must be a single-link regular file within the bounded size.
+priv fn receipt_shape(stat: std.sys.Stat) -> bool {
+    fu_waudios.integrity.regular_single_link(stat) && receipt_len_ok(stat.len)
+}
+
+/// Existing receipt snapshot or absence; unsafe shape or I/O error is a hard block.
+priv fn observe_receipt(path: str) -> ReceiptState needs { std.sys.Fs } {
+    match (try std.sys.Fs.lstat(path)) {
+        .Ok(stat) if receipt_shape(stat) => .Present(stat),
+        .Err(error) if error.kind is .NotFound => .Missing,
+        _ => .Unsafe,
+    }
+}
+
+priv fn read_receipt(path: str) -> Option<std.bytes.Bytes> needs { std.sys.Fs } {
+    (try std.sys.Fs.read_regular_bounded_nofollow(path, RECEIPT_LIMIT)).ok()
+}
+
+/// Reads a bounded receipt and proves the same named file before and after the read.
+priv fn read_stable_receipt(path: str, first: std.sys.Stat) -> Option<std.bytes.Bytes> needs { std.sys.Fs } {
+    if !fu_waudios.integrity.unchanged(first, path) { return .None }
+    let .Some(data) = read_receipt(path) else { return .None }
+    if data.len() != first.len || !fu_waudios.integrity.unchanged(first, path) { return .None }
+    .Some(data)
+}
+
+priv fn models_intact(checked: Verified) -> bool needs { std.sys.Fs } {
+    fu_waudios.windows_paths.directory_safe(checked.directory) &&
+        checked.vad.unchanged(checked.silero) &&
+        checked.acoustic.unchanged(checked.parakeet)
+}
+
+priv fn publish_safe(checked: Verified, replace: bool) -> bool needs { std.sys.Fs } {
+    if !models_intact(checked) { return false }
+    if !replace { return observe_receipt(checked.receipt) is .Missing }
+    let .Some(stamp) = checked.receipt_stat else { return false }
+    let .Some(data) = read_stable_receipt(checked.receipt, stamp) else { return false }
+    recognized_sidecar(data.view_of())
+}
+
+priv fn verify_published(checked: Verified) -> bool needs { std.sys.Fs } {
+    if checked.modified < 0 || !fu_waudios.windows_paths.directory_safe(checked.directory) {
+        return false
+    }
+    let .Present(stamp) = observe_receipt(checked.receipt) else { return false }
+    let .Some(data) = read_stable_receipt(checked.receipt, stamp) else { return false }
+    models_intact(checked) && matches_receipt(data.view_of(), checked.modified)
+}
+
+priv fn temp_verified(temp: fu_waudios.staging.Temp, len: u64, modified: i64) -> bool needs { std.sys.Fs } {
+    let temp_text = temp.path().to_str() catch {
+        std.Malformed { .. } => return false
+    }
+    let .Some(data) = read_receipt(temp_text) else { return false }
+    data.len() == len && temp.matches(len) && matches_receipt(data.view_of(), modified)
+}
+
+priv fn place_receipt(temp: fu_waudios.staging.Temp, receipt: str, replace: bool) -> bool needs { std.sys.Fs } {
+    let target = std.path.OsPath.from_str(receipt)
+    if replace {
+        (try std.sys.Fs.rename_os(temp.path(), target)) is .Ok(_)
+    } else {
+        (try std.sys.Fs.link_os(temp.path(), target)) is .Ok(_)
+    }
+}
+
+/// Publication needs the staged write, the actual placement, a successful cleanup, and a
+/// post-publication verification. Cleanup success alone never reports publication.
+priv fn publish_confirmed(published: bool, cleaned: bool, verified: bool) -> bool {
+    published && cleaned && verified
+}
+
+priv fn publish_receipt(checked: Verified, replace: bool) -> bool needs { std.sys.Fs } {
+    if checked.modified < 0 || !fu_waudios.windows_paths.directory_safe(checked.directory) {
+        return false
+    }
+    let .Some(encoded) = receipt_payload(checked.modified) else { return false }
+    let payload = std.bytes.of_str(encoded)
+    if !receipt_len_ok(payload.len()) { return false }
+    let file = std.sys.AtomicFile.create(checked.receipt, 384) catch {
+        std.sys.IoError { .. } => return false
+    }
+    let (temp_path, fd) = std.sys.AtomicFile.into_parts(move file)
+    let .Some(temp) = fu_waudios.staging.capture(checked.directory, temp_path, fd) else {
+        // No trusted identity: leave the orphan rather than unlink a file by name.
+        std.sys.Fs.close_quiet(move fd)
+        return false
+    }
+    let write_ok = temp.matches(0) && (try std.sys.Fs.write_all(fd, payload.view_of())) is .Ok(_)
+    let synced = (try std.sys.Fs.sync(fd, .Stable)) is .Ok(_)
+    let closed = (try std.sys.Fs.close(move fd)) is .Ok(_)
+    let staged = write_ok && synced && closed && temp_verified(temp, payload.len(), checked.modified)
+    let published = staged && publish_safe(checked, replace) && place_receipt(temp, checked.receipt, replace)
+    let cleaned = temp.cleanup()
+    let verified = published && cleaned && verify_published(checked)
+    publish_confirmed(published, cleaned, verified)
+}
+
+/// Applies the receipt plan; only a valid existing receipt or a confirmed publication proceeds.
+priv fn publish_planned(checked: Verified) -> bool needs { std.sys.Fs } {
+    match checked.plan {
+        .Keep => {
+            let .Some(stamp) = checked.receipt_stat else { return false }
+            models_intact(checked) && fu_waudios.integrity.unchanged(stamp, checked.receipt)
+        }
+        .Block => false,
+        .Create => publish_receipt(checked, false),
+        .Replace => publish_receipt(checked, true),
+    }
+}

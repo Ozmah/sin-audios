@@ -1,0 +1,143 @@
+namespace fu_waudios.winhttp
+
+test "status classification accepts only 200 and known redirects" {
+    assert classify_status(200) == .Success
+    let redirects: [u32; 5] = [301, 302, 303, 307, 308]
+    for status in redirects {
+        assert classify_status(status) == .Redirect
+    }
+    let rejected: [u32; 7] = [0, 201, 204, 300, 304, 404, 500]
+    for status in rejected {
+        assert classify_status(status) == .Reject
+    }
+}
+
+test "redirect hop cap allows five followed redirects" {
+    assert can_follow_redirect(0)
+    assert can_follow_redirect(1)
+    assert can_follow_redirect(4)
+    assert !can_follow_redirect(5)
+    assert !can_follow_redirect(6)
+}
+
+test "initial URL accepts only fixed huggingface model shape" {
+    assert parse_initial_url(fu_waudios.models.Model.Parakeet.url()) is .Some(_)
+    assert parse_initial_url(fu_waudios.models.Model.Silero.url()) is .Some(_)
+    assert parse_initial_url("https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf/resolve/85ac09ea12fc4b1112fa76810059364bc6adc9de/parakeet-tdt-0.6b-v3-Q8_0.gguf") is .Some(_)
+    assert parse_initial_url("https://huggingface.co/handy-computer/repo/resolve/rev/file.gguf?download=1") is .Some(_)
+
+    assert parse_initial_url("http://huggingface.co/handy-computer/repo/resolve/rev/file.gguf") is .None
+    assert parse_initial_url("https://cdn-lfs.huggingface.co/handy-computer/repo/resolve/rev/file.gguf") is .None
+    assert parse_initial_url("https://cdn-lfs.hf.co/handy-computer/repo/resolve/rev/file.gguf") is .None
+    assert parse_initial_url("https://user@huggingface.co/handy-computer/repo/resolve/rev/file.gguf") is .None
+    assert parse_initial_url("https://huggingface.co:443/handy-computer/repo/resolve/rev/file.gguf") is .None
+    assert parse_initial_url("https://huggingface.co.evil/handy-computer/repo/resolve/rev/file.gguf") is .None
+    assert parse_initial_url("https://HUGGINGFACE.CO/handy-computer/repo/resolve/rev/file.gguf") is .None
+    assert parse_initial_url("https://huggingface.co/other/repo/resolve/rev/file.gguf") is .None
+    assert parse_initial_url("https://huggingface.co/handy-computer/repo/download/rev/file.gguf") is .None
+    assert parse_initial_url("https://huggingface.co/handy-computer/repo/resolve/rev/") is .None
+    assert parse_initial_url("https://huggingface.co/handy-computer/repo/resolve/rev/file.gguf/more") is .None
+    assert parse_initial_url("https://huggingface.co/handy-computer/repo/resolve/rev/file.gguf?") is .None
+    assert parse_initial_url("https://huggingface.co/handy-computer/repo/resolve/../file.gguf") is .None
+    assert parse_initial_url("https://huggingface.co/handy-computer/repo/resolve/rev/file.gguf\\extra") is .None
+    assert parse_initial_url("https://huggingface.co/handy-computer/repo//resolve/rev/file.gguf") is .None
+
+    let control = std.text.from_utf8_slice(b"https://huggingface.co/handy-computer/repo/resolve/rev/file\x0a.gguf")?
+    assert parse_initial_url(control) is .None
+}
+
+test "WinHTTP numeric status and UTF-16 header lengths are measured in bytes" {
+    assert status_value([0x2e, 0x01, 0, 0]) == 302
+    let data: [u8; 8192] = [0; 8192]
+    data[0] = '/'
+    data[2] = 'a'
+    match decode_location(data, 4) {
+        .Ok(text) => assert text == "/a"
+        .Err(_) => assert false
+    }
+    assert decode_location(data, 6) is .Err(.InvalidResponse)
+    assert decode_location(data, 3) is .Err(.InvalidResponse)
+    assert decode_location(data, 8194) is .Err(.InvalidResponse)
+    data[3] = 0xd8
+    assert decode_location(data, 4) is .Err(.InvalidResponse)
+}
+
+test "redirect locations allow only exact hosts or single-slash relative paths" {
+    let base = ParsedUrl { host: .HuggingFace, target: "/handy-computer/repo/resolve/rev/file.gguf" }
+    let hosts = [
+        "huggingface.co",
+        "cas-bridge.xethub.hf.co",
+        "cdn-lfs.huggingface.co",
+        "cdn-lfs.hf.co",
+        "cdn-lfs-us-1.hf.co",
+    ]
+    for host in hosts {
+        let url = "https://$host/path/file?signature=abc"
+        assert resolve_location(base, url) is .Some(_)
+    }
+
+    match resolve_location(base, "/next/path?X-Amz-Signature=abc%2Fdef&download=1") {
+        .Some(next) => {
+            assert next.host == .HuggingFace
+            assert next.target == "/next/path?X-Amz-Signature=abc%2Fdef&download=1"
+        }
+        .None => assert false
+    }
+    match resolve_location(base, "https://cas-bridge.xethub.hf.co/signed/path?token=1") {
+        .Some(next) => {
+            assert next.host == .CasBridge
+            assert next.target == "/signed/path?token=1"
+        }
+        .None => assert false
+    }
+
+    let rejected = [
+        "http://huggingface.co/path/file",
+        "https://evil.example/path/file",
+        "https://cdn-lfs.hf.co.evil/path/file",
+        "https://user@cdn-lfs.hf.co/path/file",
+        "https://cdn-lfs.hf.co:443/path/file",
+        "https://CDN-LFS.HF.CO/path/file",
+        "https://cdn-lfs.hf.co/path\\file",
+        "https://cdn-lfs.hf.co//path/file",
+        "https://cdn-lfs.hf.co/a/../file",
+        "//cdn-lfs.hf.co/path/file",
+        "relative/path",
+        "../path",
+        "/",
+        "/path/../file",
+        "/path//file",
+        "/path?",
+        "https://cdn-lfs.hf.co/path?",
+    ]
+    for location in rejected {
+        assert resolve_location(base, location) is .None
+    }
+
+    let control = std.text.from_utf8_slice(b"/path\x01/file")?
+    assert resolve_location(base, control) is .None
+    let backslash = std.text.from_utf8_slice(b"/path\x5cfile")?
+    assert resolve_location(base, backslash) is .None
+}
+
+test "download blocks stay under 64 KiB and reject truncation or excess" {
+    assert block_len(0, 100_000) == 65_536
+    assert block_len(34_464, 100_000) == 65_536
+    assert block_len(34_465, 100_000) == 65_535
+    assert block_len(99_999, 100_000) == 1
+    assert block_len(100_000, 100_000) == 0
+    assert block_len(100_001, 100_000) == 0
+    assert block_len(0, 0) == 0
+    assert block_len(0, 1) == 1
+
+    assert chunk_accepted(1, 1)
+    assert chunk_accepted(65_536, 65_536)
+    assert !chunk_accepted(0, 10)
+    assert !chunk_accepted(11, 10)
+    assert !chunk_accepted(1, 0)
+
+    assert complete(0, 0)
+    assert complete(10, 10)
+    assert !complete(9, 10)
+    assert !complete(11, 10)
+}

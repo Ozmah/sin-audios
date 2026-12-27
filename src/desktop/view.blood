@@ -1,0 +1,319 @@
+namespace fu_waudios.desktop
+
+/// Renders one frame of the fu-waudios desktop window for `s`.
+pub fn draw(_id: u64, s: State, mut v: ui.View<Msg>) {
+    let page = v.style(ui.Style.plain().with_bg(view_color_page()).with_color(view_color_lime()))
+    v.col("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill, style: page }) { mut v =>
+        view_header(mut v, s.spanish)
+        v.col("main", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill, align: ui.Align.Center, justify: ui.Justify.Center }) { mut v =>
+            v.col("content", ui.Box { w: ui.Sizing.fixed(640.0), h: ui.Sizing.Hug, gap: 16.0 }) { mut v =>
+                view_phase(mut v, s)
+            }
+        }
+        view_footer(mut v, s.spanish)
+    }
+}
+
+priv fn view_header(mut v: ui.View<Msg>, spanish: bool) {
+    v.row("header", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.fixed(56.0), gap: 16.0, align: ui.Align.Center, justify: ui.Justify.SpaceBetween, pad: ui.Insets.xy(40.0, 0.0) }) { mut v =>
+        view_brand(mut v)
+        view_language_control(mut v, spanish)
+    }
+}
+
+priv fn view_brand(mut v: ui.View<Msg>) {
+    let word = v.style(view_ink(28.0, ui.FACE_SEMIBOLD, view_color_lime()))
+    v.row("brand", ui.Box { w: ui.Sizing.Hug, h: ui.Sizing.Hug, gap: 12.0, align: ui.Align.Center }) { mut v =>
+        v.row("mark", ui.Box { w: ui.Sizing.Hug, h: ui.Sizing.Hug, gap: 8.0, align: ui.Align.Center }) { mut v =>
+            v.row("bars", ui.Box { w: ui.Sizing.Hug, h: ui.Sizing.Hug, gap: 3.0, align: ui.Align.Center }) { mut v =>
+                view_bar(mut v, "bar-1", 12.0)
+                view_bar(mut v, "bar-2", 24.0)
+                view_bar(mut v, "bar-3", 16.0)
+            }
+            v.col("lines", ui.Box { w: ui.Sizing.Hug, h: ui.Sizing.Hug, gap: 3.0, align: ui.Align.Start, justify: ui.Justify.Center }) { mut v =>
+                view_line(mut v, "line-1", 22.0)
+                view_line(mut v, "line-2", 14.0)
+                view_line(mut v, "line-3", 22.0)
+            }
+        }
+        v.text("wordmark", "fu-waudios", word)
+    }
+}
+
+priv fn view_bar(mut v: ui.View<Msg>, key: str, height: f32) {
+    let fill = v.style(ui.Style.plain().with_bg(view_color_pink()).with_radius(2.0))
+    v.rect(key, ui.Box { w: ui.Sizing.fixed(4.0), h: ui.Sizing.fixed(height), style: fill })
+}
+
+priv fn view_line(mut v: ui.View<Msg>, key: str, width: f32) {
+    let fill = v.style(ui.Style.plain().with_bg(view_color_pink()).with_radius(1.5))
+    v.rect(key, ui.Box { w: ui.Sizing.fixed(width), h: ui.Sizing.fixed(3.0), style: fill })
+}
+
+priv fn view_language_control(mut v: ui.View<Msg>, spanish: bool) {
+    let idle = v.style(view_button_style(view_color_panel(), view_color_lime()))
+    v.row("language", ui.Box { w: ui.Sizing.Hug, h: ui.Sizing.Hug, gap: 10.0, align: ui.Align.Center }) { mut v =>
+        if spanish {
+            view_active_language(mut v, "lang-es", "ES")
+            v.button_box("lang-en", "EN", ui.Sizing.fixed(52.0), ui.Sizing.fixed(44.0), idle, Msg.ToggleLanguage)
+        } else {
+            v.button_box("lang-es", "ES", ui.Sizing.fixed(52.0), ui.Sizing.fixed(44.0), idle, Msg.ToggleLanguage)
+            view_active_language(mut v, "lang-en", "EN")
+        }
+    }
+}
+
+priv fn view_active_language(mut v: ui.View<Msg>, key: str, label: str) {
+    let box = v.style(ui.Style.plain().with_bg(view_color_pink()).with_radius(8.0))
+    let ink = v.style(ui.Style.plain().with_color(view_color_panel()).with_font(ui.Font.aligned(15.0, ui.FACE_MEDIUM, ui.TextAlign.Center)))
+    v.col(key, ui.Box { w: ui.Sizing.fixed(52.0), h: ui.Sizing.fixed(44.0), style: box, align: ui.Align.Center, justify: ui.Justify.Center }) { mut v =>
+        v.text_box("label", label, ui.Sizing.Fill, ui.Sizing.Hug, ink)
+    }
+}
+
+priv fn view_footer(mut v: ui.View<Msg>, spanish: bool) {
+    let ink = v.style(view_ink(15.0, ui.FACE_REGULAR, view_color_lime()))
+    let copy = view_tr(spanish, "Privacidad: el audio no sale de este equipo. Los originales no se modifican.", "Privacy: audio never leaves this device. Originals are never modified.")
+    v.row("footer", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.fixed(52.0), align: ui.Align.Center, justify: ui.Justify.Start, pad: ui.Insets.xy(40.0, 0.0) }) { mut v =>
+        v.text_box("privacy", copy, ui.Sizing.Fill, ui.Sizing.Hug, ink)
+    }
+}
+
+priv fn view_title(mut v: ui.View<Msg>, content: str) {
+    let ink = v.style(view_ink(28.0, ui.FACE_SEMIBOLD, view_color_lime()))
+    v.text_box("title", content, ui.Sizing.Fill, ui.Sizing.Hug, ink)
+}
+
+priv fn view_paragraph(mut v: ui.View<Msg>, content: str) {
+    let ink = v.style(view_ink(15.0, ui.FACE_REGULAR, view_color_lime()))
+    v.text_box("body", content, ui.Sizing.Fill, ui.Sizing.Hug, ink)
+}
+
+priv fn view_notice(mut v: ui.View<Msg>, content: str) {
+    let box = v.style(ui.Style.plain().with_bg(view_color_notice_bg()).with_radius(8.0))
+    let ink = v.style(view_ink(15.0, ui.FACE_REGULAR, view_color_notice_ink()))
+    v.col("notice", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, style: box, pad: ui.Insets.all(16.0) }) { mut v =>
+        v.text_box("text", content, ui.Sizing.Fill, ui.Sizing.Hug, ink)
+    }
+}
+
+priv fn view_panel_row(mut v: ui.View<Msg>, key: str, label: str, value: str) {
+    let ink = v.style(view_ink(13.0, ui.FACE_REGULAR, view_color_lime()))
+    v.row(key, ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, gap: 16.0, align: ui.Align.Center, justify: ui.Justify.SpaceBetween }) { mut v =>
+        v.text("label", label, ink)
+        v.text("value", value, ink)
+    }
+}
+
+priv fn view_primary_button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
+    let st = v.style(view_button_style(view_color_pink(), view_color_panel()))
+    v.button_box(key, label, ui.Sizing.Hug, ui.Sizing.fixed(44.0), st, move msg)
+}
+
+priv fn view_secondary_button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
+    let st = v.style(view_button_style(view_color_panel(), view_color_lime()))
+    v.button_box(key, label, ui.Sizing.Hug, ui.Sizing.fixed(44.0), st, move msg)
+}
+
+priv fn view_folder_input(mut v: ui.View<Msg>, spanish: bool, folder: str) {
+    let st = v.style(view_ink(15.0, ui.FACE_REGULAR, view_color_lime()).with_bg(view_color_panel()).with_radius(8.0).with_pad_xy(12.0, 10.0))
+    let label = view_tr(spanish, "Ruta de carpeta de Windows", "Windows folder path")
+    let spec = ui.FieldSpec {
+        h: ui.Sizing.fixed(44.0),
+        font: .Some(ui.Font.sized(15.0, ui.FACE_REGULAR)),
+        style: st,
+    }
+    v.field("folder", label, folder, spec, { move value: str => Msg.Folder(value) })
+    if folder.trim().len() > 0 {
+        let scan = view_tr(spanish, "Escanear", "Scan")
+        v.row("folder-actions", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, gap: 10.0, align: ui.Align.Center }) { mut v =>
+            view_primary_button(mut v, "scan", scan, Msg.Scan)
+        }
+    }
+}
+
+priv fn view_phase(mut v: ui.View<Msg>, s: State) {
+    match s.phase {
+        .Checking => {
+            view_title(mut v, view_tr(s.spanish, "Comprobando", "Checking"))
+            view_paragraph(mut v, view_tr(s.spanish, "Verificando el motor y los modelos locales…", "Checking the engine and local models…"))
+        }
+        .EngineError => {
+            view_title(mut v, view_tr(s.spanish, "Error del motor", "Engine error"))
+            view_notice(mut v, view_tr(s.spanish, "Falló la verificación o la ejecución del motor.", "The engine failed verification or execution."))
+            v.row("actions", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, gap: 10.0, align: ui.Align.Center }) { mut v =>
+                view_primary_button(mut v, "retry", view_tr(s.spanish, "Reintentar", "Retry"), Msg.Retry)
+            }
+        }
+        .ModelError => {
+            view_title(mut v, view_tr(s.spanish, "Error de modelos", "Model error"))
+            view_notice(mut v, view_tr(s.spanish, "No se pudieron verificar los modelos locales.", "Local models could not be verified."))
+            v.row("actions", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, gap: 10.0, align: ui.Align.Center }) { mut v =>
+                view_primary_button(mut v, "retry", view_tr(s.spanish, "Reintentar", "Retry"), Msg.Retry)
+            }
+        }
+        .NeedDownload => {
+            view_title(mut v, view_tr(s.spanish, "Faltan modelos", "Models required"))
+            view_notice(mut v, view_tr(s.spanish, "Los modelos locales deben descargarse antes de transcribir.", "The local models must be downloaded before transcribing."))
+            let box = v.style(ui.Style.plain().with_bg(view_color_panel()).with_radius(8.0))
+            let size_label = view_tr(s.spanish, "Descarga", "Download size")
+            let size_value = "${s.bytes} bytes"
+            v.col("download-size", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, style: box, pad: ui.Insets.all(18.0), gap: 10.0 }) { mut v =>
+                view_panel_row(mut v, "row", size_label, size_value)
+            }
+            v.row("actions", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, gap: 10.0, align: ui.Align.Center }) { mut v =>
+                view_primary_button(mut v, "download", view_tr(s.spanish, "Descargar", "Download"), Msg.Download)
+            }
+        }
+        .Downloading => {
+            view_title(mut v, view_tr(s.spanish, "Descargando modelos", "Downloading models"))
+            let box = v.style(ui.Style.plain().with_bg(view_color_panel()).with_radius(8.0))
+            let received_label = view_tr(s.spanish, "Recibidos", "Received")
+            let received_value = "${s.received} bytes"
+            let total_label = view_tr(s.spanish, "Total", "Total")
+            let total_value = "${s.bytes} bytes"
+            v.col("download-progress", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, style: box, pad: ui.Insets.all(18.0), gap: 10.0 }) { mut v =>
+                view_panel_row(mut v, "row-received", received_label, received_value)
+                view_panel_row(mut v, "row-total", total_label, total_value)
+            }
+            v.row("actions", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, gap: 10.0, align: ui.Align.Center }) { mut v =>
+                view_secondary_button(mut v, "stop", view_tr(s.spanish, "Detener", "Stop"), Msg.Stop)
+            }
+        }
+        .Home => {
+            view_title(mut v, view_tr(s.spanish, "Transcribe audio a TXT", "Transcribe audio to TXT"))
+            view_paragraph(mut v, view_tr(s.spanish, "Pega la ruta de una carpeta de Windows con archivos de audio. La transcripción es local.", "Paste the path to a Windows folder with audio files. Transcription runs locally."))
+            view_folder_input(mut v, s.spanish, s.folder)
+        }
+        .Scanning => {
+            view_title(mut v, view_tr(s.spanish, "Escaneando", "Scanning"))
+            view_paragraph(mut v, view_tr(s.spanish, "Revisando la carpeta…", "Checking the folder…"))
+        }
+        .InvalidFolder => {
+            view_title(mut v, view_tr(s.spanish, "Carpeta no válida", "Invalid folder"))
+            view_notice(mut v, view_tr(s.spanish, "La ruta no apunta a una carpeta local válida.", "The path is not a valid local folder."))
+            view_folder_input(mut v, s.spanish, s.folder)
+        }
+        .Empty => {
+            view_title(mut v, view_tr(s.spanish, "Sin audio", "No audio"))
+            view_notice(mut v, view_tr(s.spanish, "No se encontraron archivos de audio compatibles en esa carpeta.", "No compatible audio files were found in that folder."))
+            view_folder_input(mut v, s.spanish, s.folder)
+        }
+        .Conflicts => {
+            view_title(mut v, view_tr(s.spanish, "TXT existentes", "Existing TXT files"))
+            view_notice(mut v, view_tr(s.spanish, "La carpeta ya contiene archivos TXT con los nombres de salida. No se reemplaza nada.", "The folder already contains TXT files with the output names. Nothing is replaced."))
+            view_folder_input(mut v, s.spanish, s.folder)
+        }
+        .Review => {
+            view_title(mut v, view_tr(s.spanish, "Listo para transcribir", "Ready to transcribe"))
+            view_paragraph(mut v, view_tr(s.spanish, "Se creará un archivo TXT por cada audio. Los TXT existentes nunca se reemplazan.", "One TXT file is created per audio file. Existing TXT files are never replaced."))
+            let box = v.style(ui.Style.plain().with_bg(view_color_panel()).with_radius(8.0))
+            let total_label = view_tr(s.spanish, "Archivos", "Files")
+            let total_value = "${s.total}"
+            v.col("review-total", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, style: box, pad: ui.Insets.all(18.0), gap: 10.0 }) { mut v =>
+                view_panel_row(mut v, "row-total", total_label, total_value)
+            }
+            v.row("actions", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, gap: 10.0, align: ui.Align.Center }) { mut v =>
+                view_primary_button(mut v, "start", view_tr(s.spanish, "Iniciar", "Start"), Msg.Start)
+                view_secondary_button(mut v, "back", view_tr(s.spanish, "Volver", "Back"), Msg.Back)
+            }
+        }
+        .Running => {
+            view_title(mut v, view_tr(s.spanish, "Transcribiendo", "Transcribing"))
+            let box = v.style(ui.Style.plain().with_bg(view_color_panel()).with_radius(8.0))
+            let total_label = view_tr(s.spanish, "Total", "Total")
+            let saved_label = view_tr(s.spanish, "Guardados", "Saved")
+            let silence_label = view_tr(s.spanish, "Sin voz", "No speech")
+            let unreadable_label = view_tr(s.spanish, "Ilegibles", "Unreadable")
+            let total_value = "${s.total}"
+            let saved_value = "${s.saved}"
+            let silence_value = "${s.silence}"
+            let unreadable_value = "${s.unreadable}"
+            v.col("progress", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, style: box, pad: ui.Insets.all(18.0), gap: 10.0 }) { mut v =>
+                view_panel_row(mut v, "row-total", total_label, total_value)
+                view_panel_row(mut v, "row-saved", saved_label, saved_value)
+                view_panel_row(mut v, "row-silence", silence_label, silence_value)
+                view_panel_row(mut v, "row-unreadable", unreadable_label, unreadable_value)
+            }
+            v.row("actions", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, gap: 10.0, align: ui.Align.Center }) { mut v =>
+                view_secondary_button(mut v, "stop", view_tr(s.spanish, "Detener", "Stop"), Msg.Stop)
+            }
+        }
+        .Stopping => {
+            view_title(mut v, view_tr(s.spanish, "Deteniendo", "Stopping"))
+            view_paragraph(mut v, view_tr(s.spanish, "Deteniendo el proceso de forma segura…", "Stopping the process safely…"))
+        }
+        .Stopped => {
+            view_title(mut v, view_tr(s.spanish, "Detenido", "Stopped"))
+            view_paragraph(mut v, view_tr(s.spanish, "El proceso se detuvo.", "The process was stopped."))
+            v.row("actions", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, gap: 10.0, align: ui.Align.Center }) { mut v =>
+                view_primary_button(mut v, "resume", view_tr(s.spanish, "Reanudar", "Resume"), Msg.Resume)
+                view_secondary_button(mut v, "back", view_tr(s.spanish, "Volver", "Back"), Msg.Back)
+            }
+        }
+        .WriteError | .CleanupPending => {
+            let saved = s.phase == .CleanupPending
+            if saved {
+                view_title(mut v, view_tr(s.spanish, "TXT guardado", "TXT saved"))
+                view_notice(mut v, view_tr(s.spanish, "No se pudo eliminar el archivo temporal.", "The temporary file could not be removed."))
+            } else {
+                view_title(mut v, view_tr(s.spanish, "Error al escribir", "Write error"))
+                view_notice(mut v, view_tr(s.spanish, "No se pudo guardar el TXT. Revisa la carpeta de destino.", "Could not save the TXT. Check the output folder."))
+            }
+            v.row("actions", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, gap: 10.0, align: ui.Align.Center }) { mut v =>
+                if can_resume(s) {
+                    let label = if saved { view_tr(s.spanish, "Continuar", "Continue") } else { view_tr(s.spanish, "Reintentar", "Retry") }
+                    view_primary_button(mut v, "resume", label, Msg.Resume)
+                }
+                view_secondary_button(mut v, "back", view_tr(s.spanish, "Volver", "Back"), Msg.Back)
+            }
+        }
+        .Finished => {
+            view_title(mut v, view_tr(s.spanish, "Terminado", "Finished"))
+            view_paragraph(mut v, view_tr(s.spanish, "La transcripción terminó.", "Transcription finished."))
+            v.row("actions", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, gap: 10.0, align: ui.Align.Center }) { mut v =>
+                view_secondary_button(mut v, "back", view_tr(s.spanish, "Volver", "Back"), Msg.Back)
+            }
+        }
+    }
+}
+
+priv fn view_tr(spanish: bool, es: str, en: str) -> str {
+    if spanish {
+        es.clone()
+    } else {
+        en.clone()
+    }
+}
+
+priv fn view_ink(pt: f32, face: u8, color: ui.Color) -> ui.Style {
+    ui.Style.plain().with_color(color).with_font(ui.Font.sized(pt, face))
+}
+
+priv fn view_button_style(bg: ui.Color, ink: ui.Color) -> ui.Style {
+    ui.Style.plain().with_bg(bg).with_color(ink).with_radius(8.0).with_pad_xy(18.0, 10.0).with_font(ui.Font.sized(15.0, ui.FACE_MEDIUM))
+}
+
+priv fn view_color_page() -> ui.Color {
+    ui.Color.srgb(0, 28, 61, 1.0)
+}
+
+priv fn view_color_lime() -> ui.Color {
+    ui.Color.srgb(216, 248, 120, 1.0)
+}
+
+priv fn view_color_panel() -> ui.Color {
+    ui.Color.srgb(51, 34, 119, 1.0)
+}
+
+priv fn view_color_pink() -> ui.Color {
+    ui.Color.srgb(228, 124, 184, 1.0)
+}
+
+priv fn view_color_notice_bg() -> ui.Color {
+    ui.Color.srgb(240, 239, 235, 1.0)
+}
+
+priv fn view_color_notice_ink() -> ui.Color {
+    ui.Color.srgb(148, 72, 176, 1.0)
+}

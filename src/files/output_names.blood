@@ -8,6 +8,11 @@ pub struct PlanRow {
     pub txt: str
 }
 
+/// Whether a directory entry can participate in a plan, before any filesystem probes.
+pub fn accepts(name: str) -> bool {
+    classify(name) is .Some(_)
+}
+
 /// Plans TXT file names for prefiltered regular audio file names without touching the filesystem.
 ///
 /// Inputs are safe single Windows file name components (see `fu_waudios.windows_paths.safe_component`)
