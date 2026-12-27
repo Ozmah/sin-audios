@@ -1,0 +1,102 @@
+namespace fu_waudios.hex_response
+
+/// Protocol version emitted by `hex transcribe --json`.
+priv const PROTOCOL_VERSION: u64 = 6
+
+/// Success payload accepted from exit code 0.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+priv struct TranscriptResponse {
+    version: u64
+    status: str
+    text: str
+}
+
+/// Error payload accepted from exit codes 1, 3 and 4.
+///
+/// `message` can contain private data and is intentionally never read or exposed.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+priv struct ErrorResponse {
+    version: u64
+    status: str
+    code: str
+    message: str
+}
+
+/// Interprets the stdout of `hex transcribe --json` for the given exit code.
+pub fn interpret(exit_code: u32, stdout: [u8]) -> fu_waudios.transcription.Outcome {
+    if exit_code == 130 {
+        return .Cancelled
+    }
+    if exit_code == 0 {
+        if !has_strict_json_strings(stdout) {
+            return .Error(.InvalidResponse)
+        }
+        let response = std.json.decode_bytes<TranscriptResponse>(stdout) catch {
+            std.json.Bad { .. } => return .Error(.InvalidResponse)
+        }
+        if response.version != PROTOCOL_VERSION || response.status != "transcript" {
+            return .Error(.InvalidResponse)
+        }
+        match fu_waudios.transcription.Transcript.new(move response.text) {
+            .Ok(transcript) => .Transcript(transcript)
+            .Err(error) => .Error(error)
+        }
+    } else if exit_code == 1 || exit_code == 3 || exit_code == 4 {
+        if !has_strict_json_strings(stdout) {
+            return .Error(.InvalidResponse)
+        }
+        let response = std.json.decode_bytes<ErrorResponse>(stdout) catch {
+            std.json.Bad { .. } => return .Error(.InvalidResponse)
+        }
+        if response.version != PROTOCOL_VERSION || response.status != "error" {
+            return .Error(.InvalidResponse)
+        }
+        interpret_error(exit_code, response.code)
+    } else {
+        .Error(.EngineFailure)
+    }
+}
+
+priv fn has_strict_json_strings(stdout: [u8]) -> bool {
+    let pull = std.json.Pull.with_surrogates(stdout, .Reject)
+    pull.skip_value() catch {
+        std.json.Bad { .. } => return false
+    }
+    true
+}
+
+priv fn is_blank(text: str) -> bool {
+    for c in text.chars() {
+        if !std.text.is_whitespace(c) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn interpret_error(exit_code: u32, code: str) -> fu_waudios.transcription.Outcome {
+    if is_blank(code) {
+        return .Error(.InvalidResponse)
+    }
+    if exit_code == 1 {
+        if code == "unsupported" {
+            return .Error(.UnreadableAudio)
+        }
+        if code == "model-unavailable" {
+            return .Error(.ModelUnavailable)
+        }
+        if code == "no-speech" || code == "not-running" {
+            return .Error(.InvalidResponse)
+        }
+        return .Error(.EngineFailure)
+    }
+    if exit_code == 3 {
+        return if code == "not-running" { .Error(.EngineFailure) } else { .Error(.InvalidResponse) }
+    }
+    if exit_code == 4 {
+        return if code == "no-speech" { .NoSpeech } else { .Error(.InvalidResponse) }
+    }
+    .Error(.InvalidResponse)
+}

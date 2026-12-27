@@ -1,0 +1,170 @@
+namespace fu_waudios.hex_response
+
+priv fn assert_transcript(exit_code: u32, stdout: [u8], expected: str) {
+    match interpret(exit_code, stdout) {
+        .Transcript(transcript) => assert transcript.text() == expected
+        _ => assert false
+    }
+}
+
+priv fn assert_error(exit_code: u32, stdout: [u8], expected: fu_waudios.transcription.TranscriptionError) {
+    match interpret(exit_code, stdout) {
+        .Error(err) => assert err == expected
+        _ => assert false
+    }
+}
+
+priv fn assert_invalid(exit_code: u32, stdout: [u8]) {
+    assert interpret(exit_code, stdout) is .Error(.InvalidResponse)
+}
+
+test "returns transcript for exit 0 success response" {
+    assert_transcript(0, b"{\"version\":6,\"status\":\"transcript\",\"text\":\"hola\"}", "hola")
+}
+
+test "preserves Unicode, whitespace, multiline text and accepts JSON trailing whitespace" {
+    let payload = b"{\"version\":6,\"status\":\"transcript\",\"text\":\" \\tHola, se\xc3\xb1or \xf0\x9f\x8c\x8d\\r\\n  segunda l\xc3\xadnea \\n  \"}\n\t "
+    assert_transcript(0, payload, " \tHola, señor 🌍\r\n  segunda línea \n  ")
+}
+
+test "accepts reordered JSON fields with whitespace" {
+    let payload = b"{\n  \"text\": \"hola\",\n  \"status\": \"transcript\",\n  \"version\": 6\n}\n"
+    assert_transcript(0, payload, "hola")
+}
+
+test "decodes JSON escapes in transcript text" {
+    let expected_bytes = b"quote:\" backslash:\\ slash:/ bs:\x08 ff:\x0c line:\n tab:\t ret:\r unicode:\xc3\xb1 emoji:\xf0\x9f\x8c\x8d"
+    let expected = std.text.from_utf8_slice(expected_bytes)?
+    let payload = b"{\"version\":6,\"status\":\"transcript\",\"text\":\"quote:\\\" backslash:\\\\ slash:\\/ bs:\\b ff:\\f line:\\n tab:\\t ret:\\r unicode:\\u00f1 emoji:\\ud83c\\udf0d\"}"
+    assert_transcript(0, payload, expected)
+}
+
+test "rejects lone JSON surrogates while accepting valid U+FFFD" {
+    assert_invalid(0, b"{\"version\":6,\"status\":\"transcript\",\"text\":\"\\ud83c\"}")
+    assert_invalid(0, b"{\"version\":6,\"status\":\"transcript\",\"text\":\"\\udf0d\"}")
+    assert_invalid(1, b"{\"version\":6,\"status\":\"error\",\"code\":\"failed\\ud83c\",\"message\":\"x\"}")
+    assert_invalid(1, b"{\"version\":6,\"status\":\"error\",\"code\":\"failed\",\"message\":\"bad\\udf0d\"}")
+    assert_transcript(0, b"{\"version\":6,\"status\":\"transcript\",\"text\":\"ok\\ufffd\"}", "ok�")
+}
+
+test "maps exit 4 no-speech to NoSpeech" {
+    assert interpret(4, b"{\"version\":6,\"status\":\"error\",\"code\":\"no-speech\",\"message\":\"no speech\"}") is .NoSpeech
+}
+
+test "maps exit 1 unsupported and model-unavailable errors" {
+    assert_error(1, b"{\"version\":6,\"status\":\"error\",\"code\":\"unsupported\",\"message\":\"bad audio\"}", .UnreadableAudio)
+    assert_error(1, b"{\"version\":6,\"status\":\"error\",\"code\":\"model-unavailable\",\"message\":\"missing\"}", .ModelUnavailable)
+}
+
+test "maps exit 1 engine failures and ignores message content" {
+    assert_error(1, b"{\"version\":6,\"status\":\"error\",\"code\":\"failed\",\"message\":\"no-speech\"}", .EngineFailure)
+    assert_error(1, b"{\"version\":6,\"status\":\"error\",\"code\":\"transport\",\"message\":\"transport failed\"}", .EngineFailure)
+    assert_error(1, b"{\"version\":6,\"status\":\"error\",\"code\":\"busy\",\"message\":\"busy\"}", .EngineFailure)
+    assert_error(1, b"{\"version\":6,\"status\":\"error\",\"code\":\"custom-code\",\"message\":\"not-running\"}", .EngineFailure)
+    assert_error(1, b"{\"version\":6,\"status\":\"error\",\"code\":\"cancelled\",\"message\":\"cancelled\"}", .EngineFailure)
+}
+
+test "maps exit 3 not-running to EngineFailure" {
+    assert_error(3, b"{\"version\":6,\"status\":\"error\",\"code\":\"not-running\",\"message\":\"stopped\"}", .EngineFailure)
+}
+
+test "returns Cancelled on exit 130 regardless of stdout" {
+    assert interpret(130, b"") is .Cancelled
+    assert interpret(130, b"{\"version\":6,\"status\":\"transcript\",\"te") is .Cancelled
+    assert interpret(130, b"{\"version\":6,\"status\":\"transcript\",\"text\":\"hola\"}") is .Cancelled
+}
+
+test "maps other exit codes to EngineFailure without delivering text" {
+    let success = b"{\"version\":6,\"status\":\"transcript\",\"text\":\"hola\"}"
+    assert_error(2, success, .EngineFailure)
+    assert_error(2, b"", .EngineFailure)
+    assert_error(256, success, .EngineFailure)
+    assert_error(256, b"", .EngineFailure)
+}
+
+test "rejects status and exit mismatches" {
+    assert_invalid(0, b"{\"version\":6,\"status\":\"error\",\"code\":\"no-speech\",\"message\":\"none\"}")
+    assert_invalid(1, b"{\"version\":6,\"status\":\"transcript\",\"text\":\"hola\"}")
+    assert_invalid(3, b"{\"version\":6,\"status\":\"transcript\",\"text\":\"hola\"}")
+    assert_invalid(4, b"{\"version\":6,\"status\":\"transcript\",\"text\":\"hola\"}")
+    assert_invalid(0, b"{\"version\":6,\"status\":\"done\",\"text\":\"hola\"}")
+}
+
+test "rejects code and exit mismatches" {
+    assert_invalid(1, b"{\"version\":6,\"status\":\"error\",\"code\":\"no-speech\",\"message\":\"none\"}")
+    assert_invalid(1, b"{\"version\":6,\"status\":\"error\",\"code\":\"not-running\",\"message\":\"stopped\"}")
+    assert_invalid(3, b"{\"version\":6,\"status\":\"error\",\"code\":\"no-speech\",\"message\":\"none\"}")
+    assert_invalid(3, b"{\"version\":6,\"status\":\"error\",\"code\":\"failed\",\"message\":\"failed\"}")
+    assert_invalid(4, b"{\"version\":6,\"status\":\"error\",\"code\":\"unsupported\",\"message\":\"bad\"}")
+}
+
+test "rejects missing required fields" {
+    assert_invalid(0, b"{\"status\":\"transcript\",\"text\":\"hola\"}")
+    assert_invalid(0, b"{\"version\":6,\"text\":\"hola\"}")
+    assert_invalid(0, b"{\"version\":6,\"status\":\"transcript\"}")
+    assert_invalid(4, b"{\"status\":\"error\",\"code\":\"no-speech\",\"message\":\"none\"}")
+    assert_invalid(4, b"{\"version\":6,\"code\":\"no-speech\",\"message\":\"none\"}")
+    assert_invalid(4, b"{\"version\":6,\"status\":\"error\",\"message\":\"none\"}")
+    assert_invalid(4, b"{\"version\":6,\"status\":\"error\",\"code\":\"no-speech\"}")
+    assert_invalid(1, b"{\"version\":6,\"status\":\"error\",\"code\":\"failed\"}")
+}
+
+test "rejects wrong field types" {
+    assert_invalid(0, b"{\"version\":\"6\",\"status\":\"transcript\",\"text\":\"hola\"}")
+    assert_invalid(0, b"{\"version\":6.0,\"status\":\"transcript\",\"text\":\"hola\"}")
+    assert_invalid(0, b"{\"version\":6,\"status\":1,\"text\":\"hola\"}")
+    assert_invalid(0, b"{\"version\":6,\"status\":\"transcript\",\"text\":7}")
+    assert_invalid(1, b"{\"version\":\"6\",\"status\":\"error\",\"code\":\"failed\",\"message\":\"x\"}")
+    assert_invalid(4, b"{\"version\":6,\"status\":true,\"code\":\"no-speech\",\"message\":\"x\"}")
+    assert_invalid(1, b"{\"version\":6,\"status\":\"error\",\"code\":7,\"message\":\"x\"}")
+    assert_invalid(1, b"{\"version\":6,\"status\":\"error\",\"code\":\"failed\",\"message\":null}")
+}
+
+test "requires protocol version 6" {
+    assert_invalid(0, b"{\"version\":5,\"status\":\"transcript\",\"text\":\"hola\"}")
+    assert_invalid(4, b"{\"version\":7,\"status\":\"error\",\"code\":\"no-speech\",\"message\":\"none\"}")
+}
+
+test "rejects empty or blank error codes" {
+    assert_invalid(4, b"{\"version\":6,\"status\":\"error\",\"code\":\"\",\"message\":\"none\"}")
+    assert_invalid(1, b"{\"version\":6,\"status\":\"error\",\"code\":\" \\t\",\"message\":\"x\"}")
+    assert_invalid(1, b"{\"version\":6,\"status\":\"error\",\"code\":\"\\u00a0\\u3000\",\"message\":\"x\"}")
+    assert_invalid(3, b"{\"version\":6,\"status\":\"error\",\"code\":\"   \",\"message\":\"x\"}")
+}
+
+test "rejects extra fields in success and error responses" {
+    assert_invalid(0, b"{\"version\":6,\"status\":\"transcript\",\"text\":\"hola\",\"message\":\"x\"}")
+    assert_invalid(0, b"{\"version\":6,\"status\":\"transcript\",\"text\":\"hola\",\"extra\":true}")
+    assert_invalid(1, b"{\"version\":6,\"status\":\"error\",\"code\":\"failed\",\"message\":\"x\",\"text\":\"hola\"}")
+    assert_invalid(4, b"{\"version\":6,\"status\":\"error\",\"code\":\"no-speech\",\"message\":\"x\",\"extra\":true}")
+}
+
+test "rejects duplicate JSON keys" {
+    assert_invalid(0, b"{\"version\":6,\"status\":\"transcript\",\"text\":\"uno\",\"text\":\"dos\"}")
+    assert_invalid(0, b"{\"version\":6,\"version\":6,\"status\":\"transcript\",\"text\":\"hola\"}")
+    assert_invalid(0, b"{\"version\":6,\"status\":\"transcript\",\"text\":\"hola\",\"te\\u0078t\":\"otro\"}")
+    assert_invalid(1, b"{\"version\":6,\"status\":\"error\",\"code\":\"failed\",\"code\":\"failed\",\"message\":\"x\"}")
+}
+
+test "rejects empty or whitespace-only transcript text" {
+    assert_invalid(0, b"{\"version\":6,\"status\":\"transcript\",\"text\":\"\"}")
+    assert_invalid(0, b"{\"version\":6,\"status\":\"transcript\",\"text\":\" \\t\\r\\n\"}")
+    assert_invalid(0, b"{\"version\":6,\"status\":\"transcript\",\"text\":\"\\u000b\\u000c\\u00a0\\u3000\"}")
+    assert_invalid(0, b"{\"version\":6,\"status\":\"transcript\",\"text\":\"\xc2\xa0\"}")
+}
+
+test "rejects non-UTF-8 response bytes" {
+    assert_invalid(0, b"{\"version\":6,\"status\":\"transcript\",\"text\":\"ok\xff\"}")
+    assert_invalid(0, b"{\"version\":6,\"status\":\"transcript\",\"text\":\"ok\"}\xff")
+    assert_invalid(1, b"{\"version\":6,\"status\":\"error\",\"code\":\"failed\",\"message\":\"\xff\"}")
+}
+
+test "rejects malformed JSON envelopes" {
+    assert_invalid(0, b"")
+    assert_invalid(0, b"{\"version\":6,\"status\":\"transcript\",\"text\":\"hola\"")
+    assert_invalid(4, b"{\"version\":6,\"status\":\"error\",\"code\":\"no-speech\",\"message\":\"none\"")
+    assert_invalid(0, b"{\"version\":6,\"status\":\"transcript\",\"text\":\"a\"}{\"version\":6,\"status\":\"transcript\",\"text\":\"b\"}")
+    assert_invalid(0, b"{\"version\":6,\"status\":\"transcript\",\"text\":\"hola\"}x")
+    assert_invalid(0, b"{\"version\":6,\"status\":\"transcript\",\"text\":\"bad\\q\"}")
+    assert_invalid(0, b"[]")
+}

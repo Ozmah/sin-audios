@@ -1,0 +1,47 @@
+namespace fu_waudios.transcription
+
+test "constructor rejects empty and basic-whitespace-only text" {
+    assert Transcript.new("") is .Err(.InvalidResponse)
+    assert Transcript.new(" \t\r\n") is .Err(.InvalidResponse)
+    assert Transcript.new(" \r\n\t \n") is .Err(.InvalidResponse)
+}
+
+test "constructor rejects individual and mixed Unicode whitespace" {
+    let nbsp = std.text.from_utf8_slice(b"\xc2\xa0")?
+    assert Transcript.new(move nbsp) is .Err(.InvalidResponse)
+    let ideographic_space = std.text.from_utf8_slice(b"\xe3\x80\x80")?
+    assert Transcript.new(move ideographic_space) is .Err(.InvalidResponse)
+    let vertical_tab = std.text.from_utf8_slice(b"\x0b")?
+    assert Transcript.new(move vertical_tab) is .Err(.InvalidResponse)
+    let form_feed = std.text.from_utf8_slice(b"\x0c")?
+    assert Transcript.new(move form_feed) is .Err(.InvalidResponse)
+    let mixed = std.text.from_utf8_slice(b"\x20\x09\xc2\xa0\x0b\x0c\xe3\x80\x80\x0d\x0a")?
+    assert Transcript.new(move mixed) is .Err(.InvalidResponse)
+}
+
+test "constructor preserves exact valid multilingual text and whitespace" {
+    let raw = " \tHola, señor 🌍\r\n  segunda línea \n\n"
+    match Transcript.new(move raw) {
+        .Ok(transcript) => {
+            assert transcript.text() == " \tHola, señor 🌍\r\n  segunda línea \n\n"
+        }
+        .Err(_) => assert false
+    }
+}
+
+test "constructor preserves internal NBSP and surrounding spaces" {
+    let nbsp = std.text.from_utf8_slice(b"\xc2\xa0")?
+    let expected = "  antes${nbsp}después  "
+    let raw = "  antes${nbsp}después  "
+    match Transcript.new(move raw) {
+        .Ok(transcript) => assert transcript.text() == expected
+        .Err(_) => assert false
+    }
+}
+
+test "constructor accepts a single non-whitespace Unicode character" {
+    match Transcript.new("ñ") {
+        .Ok(transcript) => assert transcript.text() == "ñ"
+        .Err(_) => assert false
+    }
+}

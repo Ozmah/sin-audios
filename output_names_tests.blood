@@ -1,0 +1,184 @@
+namespace fu_waudios.output_names
+
+priv fn assert_row(rows: Vec<PlanRow>, index: u64, audio: str, txt: str) {
+    assert rows[index].audio == audio
+    assert rows[index].txt == txt
+}
+
+test "reserves natural names first and resolves collisions deterministically" {
+    let rows = plan(["meeting.ogg", "meeting-ogg.flac", "meeting.mp3"])
+    assert rows.len() == 3
+    assert_row(rows, 0, "meeting-ogg.flac", "meeting-ogg.txt")
+    assert_row(rows, 1, "meeting.mp3", "meeting.txt")
+    assert_row(rows, 2, "meeting.ogg", "meeting-ogg-2.txt")
+
+    let reordered = plan(["meeting.mp3", "meeting.ogg", "meeting-ogg.flac"])
+    assert reordered.len() == 3
+    assert_row(reordered, 0, "meeting-ogg.flac", "meeting-ogg.txt")
+    assert_row(reordered, 1, "meeting.mp3", "meeting.txt")
+    assert_row(reordered, 2, "meeting.ogg", "meeting-ogg-2.txt")
+}
+
+test "accepts only supported audio extensions case-insensitively" {
+    let extensions = ["opus", "ogg", "oga", "m4a", "mp3", "wav", "flac", "caf", "aif", "aiff", "webm", "mka"]
+    for ext in extensions {
+        let lower_name = "clip.$ext"
+        let rows = plan([lower_name])
+        assert rows.len() == 1
+        assert_row(rows, 0, "clip.$ext", "clip.txt")
+
+        let upper = std.text.ascii_upper_str(ext)
+        let upper_name = "clip.$upper"
+        let upper_rows = plan([upper_name])
+        assert upper_rows.len() == 1
+        assert_row(upper_rows, 0, "clip.$upper", "clip.txt")
+    }
+    let ignored = plan(["note.txt", "clip.mp4", "track.opus.bak", "noext", "trailing.", "song.mp3.txt"])
+    assert ignored.len() == 0
+    let mixed_case = plan(["song.MP3"])
+    assert mixed_case.len() == 1
+    assert_row(mixed_case, 0, "song.MP3", "song.txt")
+}
+
+test "preserves base spelling including spaces, dots, uppercase and accents" {
+    let rows = plan(["  spaced name .mp3", "Mi.Canción.v2.FINAL.MP3", "dots..name.OGG"])
+    assert rows.len() == 3
+    assert_row(rows, 0, "  spaced name .mp3", "  spaced name .txt")
+    assert_row(rows, 1, "Mi.Canción.v2.FINAL.MP3", "Mi.Canción.v2.FINAL.txt")
+    assert_row(rows, 2, "dots..name.OGG", "dots..name.txt")
+}
+
+test "ignores empty bases and preserves dot-prefixed bases" {
+    let rows = plan([".mp3", ".hidden.MP3", ".txt"])
+    assert rows.len() == 1
+    assert_row(rows, 0, ".hidden.MP3", ".hidden.txt")
+}
+
+test "ignores Windows non-components, reserved devices, NUL and control bytes" {
+    let nul_name = std.text.from_utf8_slice(b"nul\x00byte.mp3")?
+    let control_name = std.text.from_utf8_slice(b"tab\tname.mp3")?
+    let input: Vec<str> = [
+        "safe.mp3",
+        "dir/safe.mp3",
+        "dir\\safe.mp3",
+        "C:safe.mp3",
+        "safe.mp3:stream",
+        "stream:safe.mp3",
+        "bad?name.mp3",
+        "bad|name.mp3",
+        "bad*name.mp3",
+        "bad<name.mp3",
+        "bad>name.mp3",
+        "bad\"name.mp3",
+        "CON.mp3",
+        "nul.ogg",
+        "Prn.M4A",
+        "AUX.wav",
+        "COM1.mp3",
+        "lpt9.flac",
+        "CON .mp3",
+        "CONIN$.ogg",
+        "CLOCK$.wav",
+        "COM¹.mp3",
+        "LPT³.wav",
+        "console.mp3",
+        "com10.mp3",
+        "foo.con.ogg"
+    ]
+    input.push(nul_name)
+    input.push(control_name)
+    let rows = plan(input)
+    assert rows.len() == 4
+    assert_row(rows, 0, "com10.mp3", "com10.txt")
+    assert_row(rows, 1, "console.mp3", "console.txt")
+    assert_row(rows, 2, "foo.con.ogg", "foo.con.txt")
+    assert_row(rows, 3, "safe.mp3", "safe.txt")
+}
+
+test "detects base collisions case-insensitively and reserves generated names" {
+    let rows = plan(["demo.ogg", "DEMO-OGG.flac", "Demo.mp3"])
+    assert rows.len() == 3
+    assert_row(rows, 0, "DEMO-OGG.flac", "DEMO-OGG.txt")
+    assert_row(rows, 1, "Demo.mp3", "Demo.txt")
+    assert_row(rows, 2, "demo.ogg", "demo-ogg-2.txt")
+}
+
+test "folds accented case when detecting base collisions" {
+    let rows = plan(["canción.ogg", "CANCIÓN.MP3"])
+    assert rows.len() == 2
+    assert_row(rows, 0, "CANCIÓN.MP3", "CANCIÓN.txt")
+    assert_row(rows, 1, "canción.ogg", "canción-ogg.txt")
+}
+
+test "folds final sigma and capital sigma as the same collision base" {
+    let rows = plan(["ς.ogg", "Σ.mp3"])
+    assert rows.len() == 2
+    assert_row(rows, 0, "Σ.mp3", "Σ.txt")
+    assert_row(rows, 1, "ς.ogg", "ς-ogg.txt")
+}
+
+test "reserves natural names from later rows before assigning suffixes" {
+    let rows = plan(["X.mp3", "X.ogg", "x-ogg.wav"])
+    assert rows.len() == 3
+    assert_row(rows, 0, "X.mp3", "X.txt")
+    assert_row(rows, 1, "X.ogg", "X-ogg-2.txt")
+    assert_row(rows, 2, "x-ogg.wav", "x-ogg.txt")
+}
+
+test "validates reusable Windows components without trimming trailing dot or space" {
+    assert fu_waudios.windows_paths.safe_component("name .mp3")
+    assert fu_waudios.windows_paths.safe_component("safe.mp3")
+    assert fu_waudios.windows_paths.safe_component("console.mp3")
+    assert !fu_waudios.windows_paths.safe_component("name.mp3 ")
+    assert !fu_waudios.windows_paths.safe_component("name.mp3.")
+    assert !fu_waudios.windows_paths.safe_component("")
+    assert !fu_waudios.windows_paths.safe_component(".")
+    assert !fu_waudios.windows_paths.safe_component("..")
+    assert !fu_waudios.windows_paths.safe_component("dir/name.mp3")
+    assert !fu_waudios.windows_paths.safe_component("CON.mp3")
+    assert !fu_waudios.windows_paths.safe_component("COM¹.mp3")
+    assert !fu_waudios.windows_paths.safe_component("LPT³.wav")
+}
+
+test "ignores trailing dot or space while keeping inner spaces before the extension" {
+    let rows = plan(["name .mp3", "bad.mp3 ", "bad.mp3."])
+    assert rows.len() == 1
+    assert_row(rows, 0, "name .mp3", "name .txt")
+}
+
+test "uses each extension as suffix and skips occupied numbers" {
+    let rows = plan(["mix.wav", "mix.ogg", "mix.mp3"])
+    assert rows.len() == 3
+    assert_row(rows, 0, "mix.mp3", "mix.txt")
+    assert_row(rows, 1, "mix.ogg", "mix-ogg.txt")
+    assert_row(rows, 2, "mix.wav", "mix-wav.txt")
+
+    let busy = plan(["B.ogg", "b-ogg-2.wav", "b-ogg.wav", "b.OGG", "b.ogg"])
+    assert busy.len() == 5
+    assert_row(busy, 0, "B.ogg", "B.txt")
+    assert_row(busy, 1, "b-ogg-2.wav", "b-ogg-2.txt")
+    assert_row(busy, 2, "b-ogg.wav", "b-ogg.txt")
+    assert_row(busy, 3, "b.OGG", "b-ogg-3.txt")
+    assert_row(busy, 4, "b.ogg", "b-ogg-4.txt")
+}
+
+test "ignores pre-existing txt names and never uses them for suffixes" {
+    let rows = plan(["song.ogg", "song.mp3", "song-ogg.txt", "song.txt"])
+    assert rows.len() == 2
+    assert_row(rows, 0, "song.mp3", "song.txt")
+    assert_row(rows, 1, "song.ogg", "song-ogg.txt")
+}
+
+test "assigns deterministic suffixes to duplicate accepted names" {
+    let rows = plan(["dup.mp3", "dup.mp3"])
+    assert rows.len() == 2
+    assert_row(rows, 0, "dup.mp3", "dup.txt")
+    assert_row(rows, 1, "dup.mp3", "dup-mp3.txt")
+}
+
+test "returns no rows when input is empty or has no supported audio" {
+    let empty = plan([])
+    assert empty.len() == 0
+    let none = plan(["readme.txt", "video.mp4", "image.png"])
+    assert none.len() == 0
+}

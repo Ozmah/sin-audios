@@ -1,0 +1,137 @@
+namespace fu_waudios.windows_paths
+
+/// True only for absolute Windows drive-form paths such as `C:\dir\file` or `C:\dir\`.
+///
+/// Drive-relative, root-relative, UNC and device-namespace paths are rejected by requiring a
+/// drive letter, a colon and a separator. This validates form only: it cannot reject a mapped
+/// network drive or a reparse point. Each path component is validated by `safe_component`.
+pub fn is_drive_path(path: str) -> bool {
+    let n = path.len()
+    if n < 3 { return false }
+    if !is_ascii_letter(path.byte(0)) { return false }
+    if path.byte(1) != ':' { return false }
+    let separator = path.byte(2)
+    if !std.path.is_sep_in(.Windows, separator) { return false }
+    let segment_start: u64 = 3
+    let i: u64 = 3
+    while i < n {
+        let b = path.byte(i)
+        if std.path.is_sep_in(.Windows, b) {
+            let segment = path[segment_start..i]
+            if !safe_component(segment) { return false }
+            segment_start = i + 1
+        }
+        i += 1
+    }
+    if segment_start == n {
+        return true
+    }
+    safe_component(path[segment_start..n])
+}
+
+/// Returns whether `path` is a drive path whose existing directory chain is safe.
+///
+/// Requires `is_drive_path` lexical form, then calls `std.sys.Fs.lstat` for every directory prefix
+/// from the drive root through the final directory. Returns false if any `lstat` fails or any
+/// component kind is not a directory (including symlinks and other non-directory entries).
+///
+/// The result is a snapshot at call time: it does not protect against concurrent replacement or
+/// modification of checked components, and it does not prove that the drive letter is not mapped
+/// to a network or other redirecting location.
+pub fn directory_safe(path: str) -> bool needs { std.sys.Fs } {
+    let prefixes = match directory_prefixes(path) {
+        .Some(prefixes) => prefixes
+        .None => return false
+    }
+    for prefix in prefixes {
+        let stat = std.sys.Fs.lstat(prefix) catch {
+            std.sys.IoError { .. } => return false
+        }
+        match stat.kind {
+            .Dir => {}
+            _ => return false
+        }
+    }
+    true
+}
+
+/// Pure ordered directory prefixes from drive root through the final directory.
+priv fn directory_prefixes(path: str) -> Option<Vec<str>> {
+    if !is_drive_path(path) {
+        return .None
+    }
+    let n = path.len()
+    let ends: Vec<u64> = [3]
+    let i: u64 = 3
+    while i < n {
+        if std.path.is_sep_in(.Windows, path.byte(i)) {
+            ends.push(i)
+        }
+        i += 1
+    }
+    if n > 3 && !std.path.is_sep_in(.Windows, path.byte(n - 1)) {
+        ends.push(n)
+    }
+    let prefixes: Vec<str> = Vec.new()
+    for j in 0..ends.len() {
+        prefixes.push(path[0..ends[j]].to_owned())
+    }
+    .Some(prefixes)
+}
+
+/// Returns whether `name` is a safe single Windows file name component.
+///
+/// Rejects empty names, a trailing ASCII dot or space, ASCII control bytes, separators and other
+/// Windows-invalid punctuation, and reserved device names (including names with extensions,
+/// trailing spaces in the device prefix, and superscript COM/LPT digits). The name is inspected
+/// as-is and is never trimmed or otherwise normalized.
+pub fn safe_component(name: str) -> bool {
+    if name.len() == 0 {
+        return false
+    }
+    let last = name.byte(name.len() - 1)
+    if last == '.' || last == ' ' {
+        return false
+    }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if b < 0x20 {
+            return false
+        }
+        if b == '/' || b == '\\' || b == ':' || b == '<' || b == '>' || b == '"' || b == '|' || b == '?' || b == '*' {
+            return false
+        }
+    }
+    !is_reserved_device(name)
+}
+
+priv fn is_reserved_device(name: str) -> bool {
+    let end = std.text.find_byte_in(name, 0, name.len(), '.')
+    let trimmed = trim_trailing_spaces(name, end)
+    let prefix_view: view str = name[0..trimmed]
+    let prefix_owned = prefix_view.to_owned()
+    let prefix = std.text.ascii_lower_str(prefix_owned)
+    if prefix == "con" || prefix == "prn" || prefix == "aux" || prefix == "nul" || prefix == "conin$" || prefix == "conout$" || prefix == "clock$" {
+        return true
+    }
+    if prefix.len() == 4 && (prefix.starts_with("com") || prefix.starts_with("lpt")) {
+        let digit = prefix.byte(3)
+        return digit >= '1' && digit <= '9'
+    }
+    if prefix.len() == 5 && (prefix.starts_with("com") || prefix.starts_with("lpt")) {
+        return prefix.byte(3) == 0xC2 && (prefix.byte(4) == 0xB9 || prefix.byte(4) == 0xB2 || prefix.byte(4) == 0xB3)
+    }
+    false
+}
+
+priv fn trim_trailing_spaces(name: str, end: u64) -> u64 {
+    let trimmed = end
+    while trimmed > 0 && name.byte(trimmed - 1) == ' ' {
+        trimmed -= 1
+    }
+    trimmed
+}
+
+priv fn is_ascii_letter(b: u8) -> bool {
+    (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
+}

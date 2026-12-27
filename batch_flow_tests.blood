@@ -1,0 +1,50 @@
+namespace fu_waudios.batch_flow
+
+test "simulated batch flow composes stable plan, JSON CRLF responses and publication" {
+    let rows = fu_waudios.output_names.plan(["meeting.ogg", "meeting.mp3"])
+    assert rows.len() == 2
+    assert rows[0].audio == "meeting.mp3" && rows[0].txt == "meeting.txt"
+    assert rows[1].audio == "meeting.ogg" && rows[1].txt == "meeting-ogg.txt"
+
+    let b = fu_waudios.batch.Batch.new(rows.len(), 1)
+
+    let a0 = b.start()?
+    assert a0.index() == 0
+    let no_speech = fu_waudios.hex_response.interpret(4, b"{\"version\":6,\"status\":\"error\",\"code\":\"no-speech\",\"message\":\"none\"}\r\n")
+    let accepted0 = b.apply_outcome(a0, move no_speech)?
+    assert accepted0 is .NoSpeech
+    assert b.state() is .Ready
+    let p1 = b.progress()
+    assert p1.index == 1 && p1.saved == 0 && p1.no_speech == 1
+
+    let a1 = b.start()?
+    assert a1.index() == 1
+    let damaged = fu_waudios.hex_response.interpret(0, b"{\"version\":6,\"status\":\"transcript\"\r\n")
+    assert damaged is .Error(.InvalidResponse)
+    let accepted1 = b.apply_outcome(a1, move damaged)?
+    assert accepted1 is .Interrupted(.InvalidResponse)
+    assert b.state() is .Interrupted
+    let p2 = b.progress()
+    assert p2.index == 1 && p2.saved == 0 && p2.no_speech == 1
+
+    b.models_revalidated(a1)?
+    assert b.state() is .Ready
+    let a2 = b.start()?
+    assert a2.index() == 1
+    let expected = " \tHola, señor 🌍\r\n  segunda línea \n"
+    let valid = fu_waudios.hex_response.interpret(0, b"{\"version\":6,\"status\":\"transcript\",\"text\":\" \\tHola, se\xc3\xb1or \xf0\x9f\x8c\x8d\\r\\n  segunda l\xc3\xadnea \\n\"}\r\n")
+    let accepted2 = b.apply_outcome(a2, move valid)?
+    match accepted2 {
+        .Write(transcript) => assert transcript.text() == expected
+        _ => assert false
+    }
+    assert b.state() is .AwaitingPublication
+    let p3 = b.progress()
+    assert p3.index == 1 && p3.saved == 0 && p3.no_speech == 1
+
+    assert rows[a2.index()].audio == "meeting.ogg" && rows[a2.index()].txt == "meeting-ogg.txt"
+    b.published(a2)?
+    assert b.state() is .Completed
+    let p4 = b.progress()
+    assert p4.index == 2 && p4.saved == 1 && p4.no_speech == 1
+}

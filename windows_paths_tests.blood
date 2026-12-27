@@ -1,0 +1,70 @@
+namespace fu_waudios.windows_paths
+
+priv fn assert_prefixes(path: str, expected: Vec<str>) {
+    match directory_prefixes(path) {
+        .Some(prefixes) => {
+            assert prefixes.len() == expected.len()
+            for i in 0..expected.len() {
+                assert prefixes[i] == expected[i]
+            }
+        }
+        .None => assert false
+    }
+}
+
+test "path validator accepts local absolute Windows paths and rejects unsafe forms" {
+    assert is_drive_path("C:\\Audios\\nota.mp3")
+    assert is_drive_path("c:/Audios/mi nota & test ñ.mp3")
+    assert is_drive_path("C:\\")
+    assert is_drive_path("C:\\Audios\\")
+    let with_nul = std.text.from_utf8_slice(b"C:/Audios/nota\x00.mp3")?
+    assert !is_drive_path(with_nul)
+    assert !is_drive_path("")
+    assert !is_drive_path("nota.mp3")
+    assert !is_drive_path(".\\nota.mp3")
+    assert !is_drive_path("\\nota.mp3")
+    assert !is_drive_path("C:nota.mp3")
+    assert !is_drive_path("\\\\server\\share\\nota.mp3")
+    assert !is_drive_path("//server/share/nota.mp3")
+    assert !is_drive_path("\\\\?\\C:\\nota.mp3")
+    assert !is_drive_path("\\\\.\\PhysicalDrive0")
+    assert !is_drive_path("C:\\Audios\\nota.mp3:stream")
+    assert !is_drive_path("C:\\Audios\\nota.mp3::$$DATA")
+    assert !is_drive_path("C:\\Audios\\..\\nota.mp3")
+    assert !is_drive_path("C:/Audios/../nota.mp3")
+    assert !is_drive_path("C:\\Audios\\.\\nota.mp3")
+    assert !is_drive_path("C:\\Audios\\CON")
+    assert !is_drive_path("C:\\Audios\\nul.txt")
+    assert !is_drive_path("C:\\Audios\\COM1")
+    assert !is_drive_path("C:\\Audios\\lpt9.log")
+    assert !is_drive_path("C:\\Audios\\PRN")
+    assert !is_drive_path("C:\\Audios\\AUX")
+    assert !is_drive_path("C:\\Audios\\nota.")
+    assert !is_drive_path("C:\\Audios\\nota ")
+    assert !is_drive_path("C:\\Audios\\nota|bad.mp3")
+}
+
+test "directory prefixes include drive root and final directory for spaces and unicode" {
+    assert_prefixes("C:\\Audios\\mi nota ñ\\canciones", ["C:\\", "C:\\Audios", "C:\\Audios\\mi nota ñ", "C:\\Audios\\mi nota ñ\\canciones"])
+}
+
+test "directory prefixes handle drive roots and trailing separators" {
+    assert_prefixes("C:\\", ["C:\\"])
+    assert_prefixes("c:/", ["c:/"])
+    assert_prefixes("C:\\Audios\\mi nota ñ\\", ["C:\\", "C:\\Audios", "C:\\Audios\\mi nota ñ"])
+    assert_prefixes("C:/Audios/mi nota ñ/", ["C:/", "C:/Audios", "C:/Audios/mi nota ñ"])
+}
+
+test "directory prefixes preserve mixed separators" {
+    assert_prefixes("C:/Audios\\mi nota ñ/sub", ["C:/", "C:/Audios", "C:/Audios\\mi nota ñ", "C:/Audios\\mi nota ñ/sub"])
+    assert_prefixes("C:\\Audios/mi nota ñ\\sub\\", ["C:\\", "C:\\Audios", "C:\\Audios/mi nota ñ", "C:\\Audios/mi nota ñ\\sub"])
+}
+
+test "directory prefixes reject paths failing drive shape" {
+    assert directory_prefixes("") is .None
+    assert directory_prefixes("nota.mp3") is .None
+    assert directory_prefixes("\\nota.mp3") is .None
+    assert directory_prefixes("C:nota.mp3") is .None
+    assert directory_prefixes("\\\\server\\share\\dir") is .None
+    assert directory_prefixes("C:\\Audios\\..\\dir") is .None
+}

@@ -1,0 +1,159 @@
+namespace fu_waudios.hex_process
+
+priv fn valid_build(audio_path: str) -> Result<std.sys.Command, BuildError> {
+    build_command("C:\\Portable\\hex\\hex.com", "C:\\Portable\\hex", "C:\\Windows", "C:\\Users\\Test\\AppData\\Local\\Temp", 12_000_000_000, audio_path)
+}
+
+priv fn assert_build_error(move result: Result<std.sys.Command, BuildError>, expected: BuildError) {
+    match result {
+        .Err(error) => assert error == expected
+        .Ok(_) => assert false
+    }
+}
+
+priv fn assert_transcript(move outcome: fu_waudios.transcription.Outcome, expected: str) {
+    match outcome {
+        .Transcript(transcript) => assert transcript.text() == expected
+        _ => assert false
+    }
+}
+
+priv fn assert_error(move outcome: fu_waudios.transcription.Outcome, expected: fu_waudios.transcription.TranscriptionError) {
+    match outcome {
+        .Error(error) => assert error == expected
+        _ => assert false
+    }
+}
+
+test "command uses exact separate arguments, root cwd, minimal env and captures streams" {
+    let hex_path = "C:\\Portable\\hex\\hex.com"
+    let root = "C:\\Portable\\hex"
+    let system_root = "C:\\Windows"
+    let temp_dir = "C:\\Users\\Test\\AppData\\Local\\Temp"
+    let audio_path = "C:\\Audios\\mi nota & test.mp3"
+    let timeout_ns = 12_000_000_000
+    match build_command(hex_path, root, system_root, temp_dir, timeout_ns, audio_path) {
+        .Ok(command) => {
+            assert command.program == hex_path
+            assert command.args.len() == 5
+            assert command.args[0] == "transcribe"
+            assert command.args[1] == audio_path
+            assert command.args[2] == "--model"
+            assert command.args[3] == "parakeet_v3"
+            assert command.args[4] == "--json"
+            assert command.cwd == root
+            assert command.timeout_ns == timeout_ns
+            assert command.stdout is .Capture
+            assert command.stderr is .Capture
+            assert command.raw_win_args.is_none()
+            match command.env {
+                .Some(entries) => {
+                    assert entries.len() == 5
+                    assert entries[0] == "SystemRoot=C:\\Windows"
+                    assert entries[1] == "TEMP=C:\\Users\\Test\\AppData\\Local\\Temp"
+                    assert entries[2] == "TMP=C:\\Users\\Test\\AppData\\Local\\Temp"
+                    assert entries[3] == "HEX_APPLICATION_SUPPORT_DIR=C:\\Portable\\hex"
+                    assert entries[4] == "HEX_DISABLE_UPDATES=1"
+                }
+                .None => assert false
+            }
+        }
+        .Err(_) => assert false
+    }
+}
+
+test "hex launcher path requires local absolute hex.com" {
+    match build_command("C:\\Portable\\hex\\HEX.COM", "C:\\Portable\\hex", "C:\\Windows", "C:\\Temp", 1, "C:\\Audios\\nota.mp3") {
+        .Ok(command) => assert command.program == "C:\\Portable\\hex\\HEX.COM"
+        .Err(_) => assert false
+    }
+    assert_build_error(build_command("C:\\Portable\\hex\\hex.exe", "C:\\Portable\\hex", "C:\\Windows", "C:\\Temp", 1, "C:\\Audios\\nota.mp3"), .InvalidHexPath)
+    assert_build_error(build_command("C:\\", "C:\\Portable\\hex", "C:\\Windows", "C:\\Temp", 1, "C:\\Audios\\nota.mp3"), .InvalidHexPath)
+    assert_build_error(build_command("C:/", "C:\\Portable\\hex", "C:\\Windows", "C:\\Temp", 1, "C:\\Audios\\nota.mp3"), .InvalidHexPath)
+    assert_build_error(build_command("C:\\Portable\\hex\\hex.com\\", "C:\\Portable\\hex", "C:\\Windows", "C:\\Temp", 1, "C:\\Audios\\nota.mp3"), .InvalidHexPath)
+    assert_build_error(build_command("C:/Portable/hex/hex.com/", "C:\\Portable\\hex", "C:\\Windows", "C:\\Temp", 1, "C:\\Audios\\nota.mp3"), .InvalidHexPath)
+    assert_build_error(build_command("C:\\Portable\\hex\\hex.com.", "C:\\Portable\\hex", "C:\\Windows", "C:\\Temp", 1, "C:\\Audios\\nota.mp3"), .InvalidHexPath)
+}
+
+test "rejects invalid trusted configuration inputs distinctly" {
+    assert_build_error(build_command("relative\\hex.com", "C:\\Root", "C:\\Windows", "C:\\Temp", 1, "C:\\Audios\\a.mp3"), .InvalidHexPath)
+    assert_build_error(build_command("C:\\Portable\\hex.com", "\\Root", "C:\\Windows", "C:\\Temp", 1, "C:\\Audios\\a.mp3"), .InvalidRoot)
+    assert_build_error(build_command("C:\\Portable\\hex.com", "C:\\Root", "C:\\Windows\\..\\Windows", "C:\\Temp", 1, "C:\\Audios\\a.mp3"), .InvalidSystemRoot)
+    assert_build_error(build_command("C:\\Portable\\hex.com", "C:\\Root", "C:\\Windows", "\\\\server\\share\\Temp", 1, "C:\\Audios\\a.mp3"), .InvalidTempDir)
+    assert_build_error(build_command("C:\\Portable\\hex.com", "C:\\Root", "C:\\Windows", "C:\\Temp", 0, "C:\\Audios\\a.mp3"), .ZeroTimeout)
+}
+
+test "rejects invalid audio paths before spawning" {
+    assert_build_error(valid_build("nota.mp3"), .InvalidAudioPath)
+    assert_build_error(valid_build("\\nota.mp3"), .InvalidAudioPath)
+    assert_build_error(valid_build("C:nota.mp3"), .InvalidAudioPath)
+    assert_build_error(valid_build("\\\\server\\share\\nota.mp3"), .InvalidAudioPath)
+    assert_build_error(valid_build("C:\\Audios\\nota.mp3:stream"), .InvalidAudioPath)
+    assert_build_error(valid_build("C:\\Audios\\..\\nota.mp3"), .InvalidAudioPath)
+    assert_build_error(valid_build("C:\\Audios\\CON"), .InvalidAudioPath)
+    assert_build_error(valid_build("C:\\"), .InvalidAudioPath)
+    assert_build_error(valid_build("C:/"), .InvalidAudioPath)
+    assert_build_error(valid_build("C:\\Audios\\"), .InvalidAudioPath)
+    assert_build_error(valid_build("C:/Audios/"), .InvalidAudioPath)
+    let with_nul = std.text.from_utf8_slice(b"C:/Audios/nota\x00.mp3")?
+    assert_build_error(valid_build(with_nul), .InvalidAudioPath)
+}
+
+test "accepts forward slash absolute paths and directory roots with trailing separators" {
+    match build_command("C:/Portable/hex/hex.com", "C:/", "C:/Windows/", "C:/Temp/", 1, "C:/Audios/nota.mp3") {
+        .Ok(command) => {
+            assert command.program == "C:/Portable/hex/hex.com"
+            assert command.cwd == "C:/"
+            assert command.args[1] == "C:/Audios/nota.mp3"
+            assert command.timeout_ns == 1
+        }
+        .Err(_) => assert false
+    }
+    match build_command("C:\\Portable\\hex\\hex.com", "C:\\", "C:\\Windows\\", "C:\\Temp\\", 1, "C:\\Audios\\nota.mp3") {
+        .Ok(command) => assert command.cwd == "C:\\"
+        .Err(_) => assert false
+    }
+}
+
+test "classifies exit 0 transcript from exact stdout bytes" {
+    let payload = b"{\"version\":6,\"status\":\"transcript\",\"text\":\" line1\\nline2 \\\"q\\\" \"}"
+    assert_transcript(classify_output(std.sys.Exit.Code(0), payload, false, false, false), " line1\nline2 \"q\" ")
+}
+
+test "delegates invalid and non-UTF-8 stdout to response validation" {
+    assert_error(classify_output(std.sys.Exit.Code(0), b"{\"version\":6,\"status\":\"transcript\",\"text\":\"ok\xff\"}", false, false, false), .InvalidResponse)
+    assert_error(classify_output(std.sys.Exit.Code(0), b"{}", false, false, false), .InvalidResponse)
+}
+
+test "classifies engine exit codes and no-speech" {
+    assert classify_output(std.sys.Exit.Code(4), b"{\"version\":6,\"status\":\"error\",\"code\":\"no-speech\",\"message\":\"none\"}", false, false, false) is .NoSpeech
+    assert_error(classify_output(std.sys.Exit.Code(1), b"{\"version\":6,\"status\":\"error\",\"code\":\"unsupported\",\"message\":\"x\"}", false, false, false), .UnreadableAudio)
+    assert_error(classify_output(std.sys.Exit.Code(1), b"{\"version\":6,\"status\":\"error\",\"code\":\"model-unavailable\",\"message\":\"x\"}", false, false, false), .ModelUnavailable)
+    assert_error(classify_output(std.sys.Exit.Code(1), b"{\"version\":6,\"status\":\"error\",\"code\":\"failed\",\"message\":\"x\"}", false, false, false), .EngineFailure)
+    assert_error(classify_output(std.sys.Exit.Code(3), b"{\"version\":6,\"status\":\"error\",\"code\":\"not-running\",\"message\":\"x\"}", false, false, false), .EngineFailure)
+    assert_error(classify_output(std.sys.Exit.Code(2), b"{\"version\":6,\"status\":\"transcript\",\"text\":\"hola\"}", false, false, false), .EngineFailure)
+}
+
+test "exit 130 cancels and discards partial stdout" {
+    assert classify_output(std.sys.Exit.Code(130), b"", false, false, false) is .Cancelled
+    assert classify_output(std.sys.Exit.Code(130), b"{\"version\":6,\"status\":\"transcript\",\"text\":\"hola\"}", false, false, false) is .Cancelled
+    assert classify_output(std.sys.Exit.Code(130), b"{\"version\":6,\"status\":\"trans", true, false, false) is .Cancelled
+}
+
+test "spawn timeout truncation signal and unknown status map to EngineFailure" {
+    let success = b"{\"version\":6,\"status\":\"transcript\",\"text\":\"hola\"}"
+    assert_error(classify_output(std.sys.Exit.Code(0), success, false, false, true), .EngineFailure)
+    assert_error(classify_output(std.sys.Exit.Code(0), success, false, true, false), .EngineFailure)
+    assert_error(classify_output(std.sys.Exit.Code(130), b"", false, true, false), .EngineFailure)
+    assert_error(classify_output(std.sys.Exit.Code(4), b"{\"version\":6,\"status\":\"error\",\"code\":\"no-speech\",\"message\":\"none\"}", false, true, false), .EngineFailure)
+    assert_error(classify_output(std.sys.Exit.Code(0), success, true, false, false), .EngineFailure)
+    assert_error(classify_output(std.sys.Exit.Code(1), b"{\"version\":6,\"status\":\"error\",\"code\":\"unsupported\",\"message\":\"x\"}", true, false, false), .EngineFailure)
+    assert_error(classify_output(std.sys.Exit.Signal(15), success, false, false, false), .EngineFailure)
+    assert_error(classify_output(std.sys.Exit.Signal(130), success, false, false, false), .EngineFailure)
+    assert_error(classify_output(std.sys.Exit.Unknown, success, false, false, false), .EngineFailure)
+}
+
+test "output limit admits 16 MiB text with worst-case JSON escaping" {
+    assert OUTPUT_LIMIT > 16_777_216
+    assert OUTPUT_LIMIT >= 100_663_296
+}

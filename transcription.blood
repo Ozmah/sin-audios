@@ -1,0 +1,58 @@
+namespace fu_waudios.transcription
+
+/// Typed failure categories for one transcription attempt.
+@derive(Copy, Eq)
+pub enum TranscriptionError {
+    UnreadableAudio
+    ModelUnavailable
+    EngineFailure
+    InvalidResponse
+}
+
+/// Validated transcription text. The only public construction path is `Transcript.new`.
+pub struct Transcript {
+    priv text: str
+}
+
+/// Validates that `text` contains at least one non-whitespace Unicode scalar and keeps its exact
+/// contents.
+///
+/// Empty text and text made only of Unicode White_Space characters (as defined by
+/// `std.text.is_whitespace`) are rejected with `InvalidResponse`. Valid text is preserved
+/// verbatim, including surrounding whitespace and line breaks.
+pub fn Transcript.new(move text: str) -> Result<Transcript, TranscriptionError> {
+    if has_non_whitespace(text) {
+        .Ok(Transcript { text })
+    } else {
+        .Err(.InvalidResponse)
+    }
+}
+
+/// Borrows the exact validated text without copying it.
+pub fn Transcript.text(t: Transcript) -> view str {
+    t.text
+}
+
+/// Result of one transcription attempt.
+pub enum Outcome {
+    Transcript(Transcript)
+    NoSpeech
+    Cancelled
+    Error(TranscriptionError)
+}
+
+/// Transcription boundary for one audio path.
+///
+/// The domain contract receives the path as given; it neither resolves paths nor reads audio files.
+pub service Transcriber {
+    fn transcribe(audio_path: str) -> Outcome;
+}
+
+priv fn has_non_whitespace(text: str) -> bool {
+    for c in text.chars() {
+        if !std.text.is_whitespace(c) {
+            return true
+        }
+    }
+    false
+}

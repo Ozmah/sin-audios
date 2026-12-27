@@ -1,0 +1,131 @@
+namespace fu_waudios.output_names
+
+/// Planned output for one accepted audio file.
+pub struct PlanRow {
+    /// Original audio file name, including its audio extension.
+    pub audio: str
+    /// Planned TXT file name, always a single file name component.
+    pub txt: str
+}
+
+/// Plans TXT file names for prefiltered regular audio file names without touching the filesystem.
+///
+/// Inputs are safe single Windows file name components (see `fu_waudios.windows_paths.safe_component`)
+/// whose last extension is one of `opus`, `ogg`, `oga`, `m4a`, `mp3`, `wav`, `flac`, `caf`, `aif`,
+/// `aiff`, `webm` or `mka`, matched ASCII case-insensitively. Non-audio names are ignored.
+///
+/// Rows are sorted deterministically by original name using bytewise `std.text.cmp`, regardless
+/// of input order. All natural `<base>.txt` names are reserved first. Then, for each base, the
+/// first row keeps its natural name and later rows try `<base>-<extension>.txt`, then
+/// `<base>-<extension>-2.txt`, `-3.txt`, and so on, skipping every reserved or generated name.
+/// The base spelling (spaces, dots, casing, accents) is preserved and only the last extension is
+/// replaced. Suffixes use the ASCII-lowercase audio extension. Preexisting TXT files are never
+/// consulted; publication must revalidate the destination.
+///
+/// Collision keys use `std.text.upper` (Unicode simple uppercase, close to Windows case rules)
+/// but this is not full case folding and is not claimed to match the NTFS upcase table exactly:
+/// for example sharp s, Turkish dotted/dotless i, and canonically equivalent composed/decomposed
+/// accents are not guaranteed to compare equal. Callers must not rely on exact NTFS equivalence.
+pub fn plan(names: Vec<str>) -> Vec<PlanRow> {
+    let candidates: Vec<Candidate> = Vec.new()
+    for name in names {
+        if classify(name) is .Some(candidate) {
+            candidates.push(candidate)
+        }
+    }
+    candidates.sort_by { a, b => std.text.cmp(a.name, b.name) }
+
+    let occupied: Set<str> = Set.new()
+    for candidate in candidates {
+        let natural = append_txt(candidate.base)
+        let key = std.text.upper(natural)
+        let _ = occupied.insert(move key)
+    }
+
+    let claimed: Set<str> = Set.new()
+    let next_suffix: Map<str, u64> = Map.new()
+    let rows: Vec<PlanRow> = Vec.new()
+    for candidate in candidates {
+        let natural = append_txt(candidate.base)
+        let key = std.text.upper(natural)
+        let txt = if claimed.contains_str(key) {
+            allocate_suffix(mut occupied, mut next_suffix, candidate.base, candidate.ext)
+        } else {
+            let _ = claimed.insert_str_view(key)
+            natural
+        }
+        rows.push(PlanRow { audio: candidate.name.clone(), txt })
+    }
+    rows
+}
+
+priv struct Candidate {
+    name: str
+    base: str
+    ext: str
+}
+
+priv fn classify(name: str) -> Option<Candidate> {
+    if !fu_waudios.windows_paths.safe_component(name) {
+        return .None
+    }
+    let pair = std.text.rsplit_once(name, ".") catch {
+        std.NotFound {} => return .None
+    }
+    if pair.before.len() == 0 {
+        return .None
+    }
+    let ext = std.text.ascii_lower_str(pair.after)
+    if !is_audio_extension(ext) {
+        return .None
+    }
+    let base = pair.before
+    .Some(Candidate { name: name.clone(), base, ext })
+}
+
+priv fn is_audio_extension(ext: str) -> bool {
+    match ext {
+        "opus" | "ogg" | "oga" | "m4a" | "mp3" | "wav" | "flac" | "caf" | "aif" | "aiff" | "webm" | "mka" => true,
+        _ => false,
+    }
+}
+
+priv fn append_txt(base: str) -> str {
+    "$base.txt"
+}
+
+priv fn suffix_prefix(base: str, ext: str) -> str {
+    "$base-$ext"
+}
+
+priv fn numbered_txt(prefix: str, n: u64) -> str {
+    "$prefix-$n.txt"
+}
+
+priv fn allocate_suffix(mut occupied: Set<str>, mut next_suffix: Map<str, u64>, base: str, ext: str) -> str {
+    let prefix = suffix_prefix(base, ext)
+    let group = std.text.upper(prefix)
+    let first_number = if next_suffix.lookup_str(group) is .Some(saved) {
+        saved
+    } else {
+        let first = append_txt(prefix)
+        let first_key = std.text.upper(first)
+        if occupied.contains_str(first_key) {
+            2
+        } else {
+            let _ = occupied.insert(move first_key)
+            next_suffix.insert(group.clone(), 2)
+            return first
+        }
+    }
+    loop (n: u64 = first_number) {
+        let candidate = numbered_txt(prefix, n)
+        let key = std.text.upper(candidate)
+        if occupied.contains_str(key) {
+            continue(n + 1)
+        }
+        let _ = occupied.insert(move key)
+        next_suffix.insert(group.clone(), n + 1)
+        break candidate
+    }
+}

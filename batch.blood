@@ -1,0 +1,226 @@
+namespace fu_waudios.batch
+
+/// Lifecycle state of a sequential transcription batch.
+@derive(Copy, Eq)
+pub enum State {
+    Ready
+    Transcribing
+    AwaitingPublication
+    Interrupted
+    WriteFailed
+    Stopped
+    Completed
+}
+
+/// Why a batch transition was rejected. Rejections never change the batch.
+@derive(Copy, Eq)
+pub enum BatchError {
+    InvalidState
+    OutOfOrder
+    StaleAttempt
+}
+
+/// Opaque correlation handle for one transcription attempt.
+@derive(Copy, Eq)
+pub struct Attempt {
+    priv generation: u64
+    priv index: u64
+    priv id: u64
+}
+
+/// Batch generation supplied to `Batch.new`.
+pub fn Attempt.generation(attempt: Attempt) -> u64 {
+    attempt.generation
+}
+
+/// Record index targeted by `attempt`.
+pub fn Attempt.index(attempt: Attempt) -> u64 {
+    attempt.index
+}
+
+/// Monotonic attempt identifier; retired identifiers never become active again.
+pub fn Attempt.id(attempt: Attempt) -> u64 {
+    attempt.id
+}
+
+/// Immutable progress snapshot. `saved + no_speech + unreadable == index` always holds.
+@derive(Copy, Eq)
+pub struct Progress {
+    pub total: u64
+    pub index: u64
+    pub saved: u64
+    pub no_speech: u64
+    pub unreadable: u64
+}
+
+/// Outcome accepted by the batch for the active attempt.
+pub enum Accepted {
+    Write(fu_waudios.transcription.Transcript)
+    NoSpeech
+    UnreadableAudio
+    Cancelled
+    Interrupted(fu_waudios.transcription.TranscriptionError)
+}
+
+/// Sequential batch over a stable external plan of `total` records indexed `0..total`.
+/// State stores counters, lifecycle state, generation and attempt sequence only.
+pub struct Batch {
+    priv generation: u64
+    priv progress: Progress
+    priv state: State
+    priv attempts: u64
+}
+
+/// Creates a batch for `total` approved records with a coordinator-supplied unique `generation`.
+pub fn Batch.new(total: u64, generation: u64) -> Batch {
+    let state: State = if total == 0 { .Completed } else { .Ready }
+    Batch {
+        generation,
+        progress: Progress {
+            total,
+            index: 0,
+            saved: 0,
+            no_speech: 0,
+            unreadable: 0,
+        },
+        state,
+        attempts: 0,
+    }
+}
+
+/// Current lifecycle state.
+pub fn Batch.state(b: Batch) -> State {
+    b.state
+}
+
+/// Current progress counters.
+pub fn Batch.progress(b: Batch) -> Progress {
+    b.progress
+}
+
+/// Starts the next attempt at the current index and returns its opaque handle.
+pub fn Batch.start(mut b: Batch) -> Result<Attempt, BatchError> {
+    if b.state != .Ready || b.progress.index >= b.progress.total {
+        return .Err(.InvalidState)
+    }
+    b.attempts += 1
+    let attempt = Attempt {
+        generation: b.generation,
+        index: b.progress.index,
+        id: b.attempts,
+    }
+    b.state = .Transcribing
+    .Ok(attempt)
+}
+
+/// Consumes one transcription outcome for `attempt`.
+///
+/// `.Transcript` yields `Accepted.Write` without counting or advancing until publication is
+/// confirmed. `NoSpeech` and `UnreadableAudio` count separately and advance; `Cancelled`
+/// stops at the same index; the three interruption errors require model revalidation.
+pub fn Batch.apply_outcome(mut b: Batch, attempt: Attempt, move outcome: fu_waudios.transcription.Outcome) -> Result<Accepted, BatchError> {
+    check_attempt(b, attempt, .Transcribing)?
+    match move outcome {
+        .Transcript(transcript) => {
+            b.state = .AwaitingPublication
+            .Ok(.Write(transcript))
+        }
+        .NoSpeech => {
+            b.progress.no_speech += 1
+            advance(mut b)
+            .Ok(.NoSpeech)
+        }
+        .Cancelled => {
+            b.state = .Stopped
+            .Ok(.Cancelled)
+        }
+        .Error(error) => match error {
+            .UnreadableAudio => {
+                b.progress.unreadable += 1
+                advance(mut b)
+                .Ok(.UnreadableAudio)
+            }
+            .EngineFailure | .InvalidResponse | .ModelUnavailable => {
+                b.state = .Interrupted
+                .Ok(.Interrupted(error))
+            }
+        }
+    }
+}
+
+/// Confirms publication of the pending transcript, counting it saved and advancing.
+pub fn Batch.published(mut b: Batch, attempt: Attempt) -> Result<(), BatchError> {
+    check_attempt(b, attempt, .AwaitingPublication)?
+    b.progress.saved += 1
+    advance(mut b)
+    .Ok(())
+}
+
+/// Reports that writing the pending transcript failed; nothing is saved or advanced.
+pub fn Batch.write_failed(mut b: Batch, attempt: Attempt) -> Result<(), BatchError> {
+    check_attempt(b, attempt, .AwaitingPublication)?
+    b.state = .WriteFailed
+    .Ok(())
+}
+
+/// Confirms the destination was revalidated after a write failure, allowing a retry at the same index.
+pub fn Batch.destination_revalidated(mut b: Batch, attempt: Attempt) -> Result<(), BatchError> {
+    check_attempt(b, attempt, .WriteFailed)?
+    b.state = .Ready
+    .Ok(())
+}
+
+/// Cancels pending publication after the writer confirms nothing was published.
+pub fn Batch.cancel_publication(mut b: Batch, attempt: Attempt) -> Result<(), BatchError> {
+    check_attempt(b, attempt, .AwaitingPublication)?
+    b.state = .Stopped
+    .Ok(())
+}
+
+/// Confirms models were revalidated after an interruption, allowing a retry at the same index.
+pub fn Batch.models_revalidated(mut b: Batch, attempt: Attempt) -> Result<(), BatchError> {
+    check_attempt(b, attempt, .Interrupted)?
+    b.state = .Ready
+    .Ok(())
+}
+
+/// Stops between records (only in `Ready`), preserving progress and current index.
+pub fn Batch.stop(mut b: Batch) -> Result<(), BatchError> {
+    if b.state != .Ready {
+        return .Err(.InvalidState)
+    }
+    b.state = .Stopped
+    .Ok(())
+}
+
+/// Resumes a stopped batch at the same index; the next attempt targets it again.
+pub fn Batch.resume(mut b: Batch) -> Result<(), BatchError> {
+    if b.state != .Stopped {
+        return .Err(.InvalidState)
+    }
+    b.state = .Ready
+    .Ok(())
+}
+
+priv fn check_attempt(b: Batch, attempt: Attempt, expected: State) -> Result<(), BatchError> {
+    if b.state != expected {
+        .Err(.InvalidState)
+    } else if attempt.generation != b.generation {
+        .Err(.StaleAttempt)
+    } else if attempt.index != b.progress.index {
+        .Err(.OutOfOrder)
+    } else if attempt.id != b.attempts {
+        .Err(.StaleAttempt)
+    } else {
+        .Ok(())
+    }
+}
+
+priv fn advance(mut b: Batch) {
+    b.progress.index += 1
+    if b.progress.index == b.progress.total {
+        b.state = .Completed
+    } else {
+        b.state = .Ready
+    }
+}

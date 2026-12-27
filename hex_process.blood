@@ -1,0 +1,142 @@
+namespace fu_waudios.hex_process
+
+/// Captured-output limit passed to `std.sys.run_bytes`.
+///
+/// Hex caps transcript text at 16 MiB (16_777_216 bytes). Worst-case JSON escaping expands
+/// each byte up to 6x (100_663_296 bytes); 128 MiB leaves headroom for the response envelope
+/// and error metadata.
+priv const OUTPUT_LIMIT: u64 = 134_217_728
+
+/// Pure reason a trusted configuration value or audio path was rejected before spawning.
+@derive(Copy, Eq)
+priv enum BuildError {
+    InvalidHexPath
+    InvalidRoot
+    InvalidSystemRoot
+    InvalidTempDir
+    ZeroTimeout
+    InvalidAudioPath
+}
+
+/// Rejects drive roots and trailing separators for paths that name files (launcher and audio).
+priv fn is_file_path_shape(path: str) -> bool {
+    if !fu_waudios.windows_paths.is_drive_path(path) { return false }
+    let n = path.len()
+    if n <= 3 { return false }
+    !std.path.is_sep_in(.Windows, path.byte(n - 1))
+}
+
+/// Builds the pure Hex command from trusted configuration and an audio path.
+///
+/// `hex_path` must be an absolute local Windows path whose final component is `hex.com`
+/// (case-insensitive). All child paths are local absolute Windows paths. The child receives
+/// only a minimal environment, captures stdout and stderr independently, runs in `root` and
+/// never uses a shell or raw Windows argument string.
+priv fn build_command(
+    hex_path: str,
+    root: str,
+    system_root: str,
+    temp_dir: str,
+    timeout_ns: u64,
+    audio_path: str,
+) -> Result<std.sys.Command, BuildError> {
+    if !is_hex_launcher_path(hex_path) { return .Err(.InvalidHexPath) }
+    if !fu_waudios.windows_paths.is_drive_path(root) { return .Err(.InvalidRoot) }
+    if !fu_waudios.windows_paths.is_drive_path(system_root) { return .Err(.InvalidSystemRoot) }
+    if !fu_waudios.windows_paths.is_drive_path(temp_dir) { return .Err(.InvalidTempDir) }
+    if timeout_ns == 0 { return .Err(.ZeroTimeout) }
+    if !is_file_path_shape(audio_path) { return .Err(.InvalidAudioPath) }
+    let command = std.sys.command(hex_path)
+    std.sys.arg(mut command, "transcribe")
+    std.sys.arg(mut command, audio_path)
+    std.sys.arg(mut command, "--model")
+    std.sys.arg(mut command, "parakeet_v3")
+    std.sys.arg(mut command, "--json")
+    std.sys.in_dir(mut command, root)
+    std.sys.timeout(mut command, timeout_ns)
+    command.stdout = .Capture
+    command.stderr = .Capture
+    command.raw_win_args = .None
+    let env: Vec<str> = [
+        "SystemRoot=${system_root}",
+        "TEMP=${temp_dir}",
+        "TMP=${temp_dir}",
+        "HEX_APPLICATION_SUPPORT_DIR=${root}",
+        "HEX_DISABLE_UPDATES=1",
+    ]
+    command.env = .Some(env)
+    .Ok(command)
+}
+
+/// Pure classification of one `std.sys.run_bytes` result.
+///
+/// Spawn failure, timeout, truncated output, signal termination and unknown status become
+/// `EngineFailure`. Exit code 130 becomes `Cancelled` and discards any captured stdout bytes.
+/// Otherwise exact stdout bytes are delegated unchanged to `fu_waudios.hex_response.interpret`.
+priv fn classify_output(
+    status: std.sys.Exit,
+    stdout: [u8],
+    truncated: bool,
+    timed_out: bool,
+    spawn_failed: bool,
+) -> fu_waudios.transcription.Outcome {
+    if spawn_failed || timed_out {
+        return .Error(.EngineFailure)
+    }
+    match status {
+        .Code { code } => {
+            if code == 130 {
+                return .Cancelled
+            }
+            if truncated {
+                return .Error(.EngineFailure)
+            }
+            fu_waudios.hex_response.interpret(code.to_u32(), stdout)
+        }
+        .Signal { .. } => .Error(.EngineFailure)
+        .Unknown => .Error(.EngineFailure)
+    }
+}
+
+/// Production `Transcriber` layer backed by the bundled Hex executable.
+///
+/// Configuration is trusted and injected by bootstrap: an absolute path to the verified
+/// `hex.com` beside a verified `hex.exe`, an absolute portable root, validated `SystemRoot` and
+/// a temporary directory, and a non-zero timeout. Path validation confirms only local Windows
+/// drive path form and components; it cannot distinguish mapped network drives or reparse
+/// points, so bootstrap must verify locality and non-reparse paths. Paths are still revalidated
+/// by `build_command` before every spawn.
+pub layer Transcriber.Hex(
+    move hex_path: str,
+    move root: str,
+    move system_root: str,
+    move temp_dir: str,
+    timeout_ns: u64,
+): fu_waudios.transcription.Transcriber needs { std.sys.Process } {
+    fn transcribe(audio_path: str) -> fu_waudios.transcription.Outcome {
+        let command = match build_command(hex_path, root, system_root, temp_dir, timeout_ns, audio_path) {
+            .Ok(command) => command
+            .Err(.InvalidAudioPath) => return .Error(.UnreadableAudio)
+            .Err(_) => return .Error(.EngineFailure)
+        }
+        let output = std.sys.run_bytes(command, OUTPUT_LIMIT) catch {
+            std.sys.IoError { .. } => return .Error(.EngineFailure)
+        }
+        let spawn_failed = output.spawn.is_some()
+        classify_output(
+            output.status,
+            output.stdout.view_of(),
+            output.truncated,
+            output.timed_out,
+            spawn_failed,
+        )
+    }
+}
+
+priv fn is_hex_launcher_path(path: str) -> bool {
+    if !is_file_path_shape(path) { return false }
+    match std.path.file_name_view_in(.Windows, path) {
+        .Some(name) => std.text.eq_ignore_ascii_case(name.to_owned(), "hex.com")
+        .None => false
+    }
+}
