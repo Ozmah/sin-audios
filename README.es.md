@@ -41,7 +41,7 @@ La aplicación reconoce archivos `.opus`, `.ogg`, `.oga`, `.m4a`, `.mp3`, `.wav`
 1. Extrae `sin-audios.exe` del ZIP de la [compilación de prueba](docs/development.md#manual-windows-x64-build)
    y ábrelo en una carpeta propia. No necesitas instalar Hex. La aplicación
    extrae el motor y las licencias en `engine\3.9.1` junto al ejecutable.
-2. Autoriza la descarga de cada modelo cuando la aplicación te lo pida.
+2. Revisa los modelos de la lista y autoriza la descarga con un solo clic.
    Ambos se guardan en `models` junto al ejecutable. Si ya tienes esa carpeta
    de una versión anterior, puedes reutilizarla.
 3. Guarda los audios en una carpeta local. Pega la ruta en la aplicación,

@@ -17,7 +17,7 @@ priv fn dispatch(
     stop: std.sync.Atomic<bool>, received: std.sync.Atomic<u64>,
 ) {
     if msg is .Tick {
-        if s.phase == .Downloading { s.received = received.load(.Acquire) }
+        if s.phase is .Downloading(_) { s.received = received.load(.Acquire) }
         for _ in 0..32 {
             let .Ok(update) = updates.try_recv() else { break }
             apply(mut s, update)

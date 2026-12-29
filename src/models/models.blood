@@ -77,7 +77,7 @@ pub struct HexReport {
 pub enum Action {
     Ready
     PrepareLocal
-    Download { next: Model, total_bytes: u64 }
+    Download(DownloadPlan)
     BlockedUnsafe
     BlockedHex
 }
@@ -94,24 +94,27 @@ pub fn total_bytes() -> u64 {
     parakeet.size() + silero.size()
 }
 
-/// Next model to fetch, or `None` when blocked or no download is needed.
-///
-/// `Unsafe` on either model blocks all downloads. `Missing` and `Damaged` request a download
-/// of that artifact, Parakeet before Silero.
-pub fn next_download(parakeet: Health, silero: Health) -> Option<Model> {
+/// The exact set shown to the user, not an open-ended grant to repair models.
+@derive(Copy, Eq)
+pub enum DownloadPlan { Parakeet, Silero, Both }
+
+pub fn DownloadPlan.first(plan: DownloadPlan) -> Model {
+    match plan {
+        .Parakeet | .Both => .Parakeet
+        .Silero => .Silero
+    }
+}
+
+pub fn DownloadPlan.size(plan: DownloadPlan) -> u64 {
+    if plan == .Both { total_bytes() } else { plan.first().size() }
+}
+
+priv fn download_plan(parakeet: Health, silero: Health) -> Option<DownloadPlan> {
     if parakeet is .Unsafe || silero is .Unsafe { return .None }
+    if pending(parakeet) && pending(silero) { return .Some(.Both) }
     if pending(parakeet) { return .Some(.Parakeet) }
     if pending(silero) { return .Some(.Silero) }
     .None
-}
-
-/// Total bytes needed for all `Missing` or `Damaged` models; zero when `Unsafe` blocks.
-pub fn pending_bytes(parakeet: Health, silero: Health) -> u64 {
-    match next_download(parakeet, silero) {
-        .Some(.Parakeet) if pending(silero) => total_bytes()
-        .Some(model) => model.size()
-        .None => 0
-    }
 }
 
 /// True only when Hex is reported installed, verified, and at the expected path.
@@ -126,8 +129,8 @@ pub fn hex_ready(report: HexReport) -> bool {
 /// `Unsafe` blocks before any download. `Ready` additionally requires `hex_ready(report)`.
 pub fn decide(parakeet: Health, silero: Health, receipt_valid: bool, report: HexReport) -> Action {
     if parakeet is .Unsafe || silero is .Unsafe { return .BlockedUnsafe }
-    if next_download(parakeet, silero) is .Some(next) {
-        return .Download { next, total_bytes: pending_bytes(parakeet, silero) }
+    if download_plan(parakeet, silero) is .Some(plan) {
+        return .Download(plan)
     }
     if !receipt_valid { return .PrepareLocal }
     if !hex_ready(report) { return .BlockedHex }

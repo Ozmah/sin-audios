@@ -14,10 +14,10 @@ test "startup blocks folder work and download until an explicit offer" {
 
 test "consent applies to one pinned model and cannot be replayed" {
     let s = State {}
-    apply(mut s, model_update(.Download { next: .Silero, total_bytes: 1_241_056 }))
-    assert s.phase == .NeedDownload && s.bytes == 1_241_056
+    apply(mut s, model_update(.Download(.Silero)))
+    assert s.phase is .NeedDownload(plan) && plan == .Silero && plan.size() == 1_241_056
     assert command(mut s, .Download) is .Some(.Download(.Silero))
-    assert s.phase == .Downloading
+    assert s.phase is .Downloading(.Silero)
     assert command(mut s, .Download) is .None
     assert command(mut s, .Stop) is .None
     assert s.phase == .Stopping
@@ -26,6 +26,52 @@ test "consent applies to one pinned model and cannot be replayed" {
     apply(mut s, .PhaseChanged(.ModelError))
     assert command(mut s, .Retry) is .Some(.Check)
     assert command(mut s, .Download) is .None
+}
+
+test "one approval covers both listed models and reaches home only after verification" {
+    let s = State {}
+    let report = sin_audios.models.HexReport { installed: true, verified: true, correct_path: true }
+    let initial = model_update(sin_audios.models.decide(.Missing, .Missing, false, report))
+    apply(mut s, initial)
+    assert s.phase is .NeedDownload(.Both)
+    let .Some(.Download(approved)) = command(mut s, .Download) else { assert false; return }
+    assert approved == .Both && s.phase is .Downloading(.Both)
+    assert command(mut s, .Download) is .None
+    assert next_transfer(approved, initial, .None, false) is .Some(.Parakeet)
+    let second = model_update(sin_audios.models.decide(.Valid, .Missing, false, report))
+    assert next_transfer(approved, second, .Some(.Parakeet), false) is .Some(.Silero)
+    assert command(mut s, .Scan) is .None
+    let ready = model_update(sin_audios.models.decide(.Valid, .Valid, true, report))
+    assert next_transfer(approved, ready, .Some(.Silero), false) is .None
+    apply(mut s, ready)
+    assert s.phase == .Home
+}
+
+test "a changed offer cannot extend or replay consent and stop blocks the second download" {
+    assert next_transfer(.Parakeet, .Offer(.Both), .None, false) is .None
+    assert next_transfer(.Silero, .Offer(.Parakeet), .None, false) is .None
+    assert next_transfer(.Parakeet, .Offer(.Silero), .Some(.Parakeet), false) is .None
+    assert next_transfer(.Both, .Offer(.Both), .Some(.Parakeet), false) is .None
+    assert next_transfer(.Both, .Offer(.Silero), .Some(.Silero), false) is .None
+    assert next_transfer(.Both, .Offer(.Silero), .Some(.Parakeet), true) is .None
+    assert next_transfer(.Both, .PhaseChanged(.ModelError), .Some(.Parakeet), false) is .None
+    let s = State { phase: .Downloading(.Both), received: 739_508_576 }
+    let _ = command(mut s, .Stop)
+    apply(mut s, .Offer(.Silero))
+    assert s.phase is .NeedDownload(.Silero) && s.received == 0
+    assert command(mut s, .Download) is .Some(.Download(.Silero))
+}
+
+test "download summary distinguishes the two transfers and final verification" {
+    assert download_size(740_749_632) == "740.75 MB"
+    assert download_size(739_508_576) == "739.51 MB"
+    assert download_size(1_241_056) == "1.24 MB"
+    assert download_size(0) == "0.00 MB"
+    assert download_title(true, .Both, 0) == "Descargando Parakeet v3"
+    assert download_title(true, .Both, 739_508_576) == "Verificando Parakeet v3…"
+    assert download_title(true, .Both, 739_508_577) == "Descargando Silero VAD"
+    assert download_title(false, .Silero, 0) == "Downloading Silero VAD"
+    assert download_title(false, .Both, 740_749_632) == "Verifying models…"
 }
 
 test "a rejected redirect explains the failure and retry only rechecks local state" {

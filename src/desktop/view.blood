@@ -149,6 +149,25 @@ priv fn download_notice(spanish: bool, reason: sin_audios.model_download.Failure
     }
 }
 
+/// Decimal MB to two places for the pinned model sizes and progress counter.
+priv fn download_size(bytes: u64) -> str {
+    let hundredths = (bytes + 5_000) / 10_000
+    let whole = hundredths / 100
+    let fraction = hundredths % 100
+    if fraction < 10 { "${whole}.0${fraction} MB" } else { "${whole}.${fraction} MB" }
+}
+
+priv fn download_title(spanish: bool, plan: sin_audios.models.DownloadPlan, received: u64) -> str {
+    if received >= plan.size() {
+        return view_tr(spanish, "Verificando los modelos…", "Verifying models…")
+    }
+    if plan == .Both && received == plan.first().size() {
+        return view_tr(spanish, "Verificando Parakeet v3…", "Verifying Parakeet v3…")
+    }
+    let name = if plan == .Silero || received > plan.first().size() { "Silero VAD" } else { "Parakeet v3" }
+    view_tr(spanish, "Descargando ${name}", "Downloading ${name}")
+}
+
 priv fn view_phase(mut v: ui.View<Msg>, s: State) {
     match s.phase {
         .Checking => {
@@ -178,26 +197,31 @@ priv fn view_phase(mut v: ui.View<Msg>, s: State) {
                 view_primary_button(mut v, "retry", view_tr(s.spanish, "Reintentar", "Retry"), Msg.Retry)
             }
         }
-        .NeedDownload => {
-            view_title(mut v, view_tr(s.spanish, "Faltan modelos", "Models required"))
-            view_notice(mut v, view_tr(s.spanish, "Los modelos locales deben descargarse antes de transcribir.", "The local models must be downloaded before transcribing."))
+        .NeedDownload(plan) => {
+            view_title(mut v, view_tr(s.spanish, "Preparar la transcripción", "Set up transcription"))
+            view_paragraph(mut v, view_tr(s.spanish, "Descarga lo necesario para transcribir sin conexión.", "Download what you need for offline transcription."))
             let box = v.style(ui.Style.plain().with_bg(view_color_panel()).with_radius(8.0))
-            let size_label = view_tr(s.spanish, "Descarga", "Download size")
-            let size_value = "${s.bytes} bytes"
             v.col("download-size", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, style: box, pad: ui.Insets.all(18.0), gap: 10.0 }) { mut v =>
-                view_panel_row(mut v, "row", size_label, size_value)
+                if plan != .Silero {
+                    view_panel_row(mut v, "parakeet", "Parakeet v3", download_size(sin_audios.models.Model.Parakeet.size()))
+                }
+                if plan != .Parakeet {
+                    view_panel_row(mut v, "silero", "Silero VAD", download_size(sin_audios.models.Model.Silero.size()))
+                }
             }
+            let size = download_size(plan.size())
+            let label = view_tr(s.spanish, "Descargar (${size})", "Download (${size})")
             v.row("actions", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, gap: 10.0, align: ui.Align.Center }) { mut v =>
-                view_primary_button(mut v, "download", view_tr(s.spanish, "Descargar", "Download"), Msg.Download)
+                view_primary_button(mut v, "download", label, Msg.Download)
             }
         }
-        .Downloading => {
-            view_title(mut v, view_tr(s.spanish, "Descargando modelos", "Downloading models"))
+        .Downloading(plan) => {
+            view_title(mut v, download_title(s.spanish, plan, s.received))
             let box = v.style(ui.Style.plain().with_bg(view_color_panel()).with_radius(8.0))
             let received_label = view_tr(s.spanish, "Recibidos", "Received")
-            let received_value = "${s.received} bytes"
+            let received_value = download_size(s.received)
             let total_label = view_tr(s.spanish, "Total", "Total")
-            let total_value = "${s.bytes} bytes"
+            let total_value = download_size(plan.size())
             v.col("download-progress", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, style: box, pad: ui.Insets.all(18.0), gap: 10.0 }) { mut v =>
                 view_panel_row(mut v, "row-received", received_label, received_value)
                 view_panel_row(mut v, "row-total", total_label, total_value)

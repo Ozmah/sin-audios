@@ -1,21 +1,22 @@
 namespace sin_audios.desktop
 
 /// Byte progress is sampled by the UI, not queued once per network packet.
-priv layer Progress.Download(stop: view std.sync.Atomic<bool>, bytes: view std.sync.Atomic<u64>): sin_audios.winhttp.Progress {
+priv layer Progress.Download(stop: view std.sync.Atomic<bool>, bytes: view std.sync.Atomic<u64>, offset: u64): sin_audios.winhttp.Progress {
     fn keep_going(received: u64, total: u64) -> bool {
-        progress(stop, bytes, received, total)
+        progress(stop, bytes, offset, received, total)
     }
 }
 
-priv fn progress(stop: std.sync.Atomic<bool>, bytes: std.sync.Atomic<u64>, received: u64, total: u64) -> bool {
-    bytes.store(received, .Release)
-    received <= total && !stop.load(.Acquire)
+priv fn progress(stop: std.sync.Atomic<bool>, bytes: std.sync.Atomic<u64>, offset: u64, received: u64, total: u64) -> bool {
+    if received > total || stop.load(.Acquire) { return false }
+    bytes.store(offset + received, .Release)
+    true
 }
 
 priv fn model_update(action: sin_audios.models.Action) -> Update {
     match action {
         .Ready => .PhaseChanged(.Home)
-        .Download { next, .. } => .Offer(next)
+        .Download(plan) => .Offer(plan)
         .BlockedHex => .PhaseChanged(.EngineError)
         .BlockedUnsafe | .PrepareLocal => .PhaseChanged(.ModelError)
     }
@@ -39,16 +40,38 @@ priv fn check_download(exe: str) -> Update needs { std.sys.Fs } {
     model_update(sin_audios.models.prepare(exe, engine_report(engine)))
 }
 
-priv fn download(exe: str, model: sin_audios.models.Model) -> Update
-    needs { std.sys.Fs, sin_audios.winhttp.WinHttp, sin_audios.winhttp.Progress } {
-    // Recheck what is missing. Never extend one click to a different artifact.
-    let offer = check_download(exe)
-    let .Offer(next) = offer else { return offer }
-    if next != model { return offer }
-    match sin_audios.model_download.ensure_model(.Granted, exe, model) {
-        .LocalValid | .Downloaded => check_download(exe)
-        .Cancelled => offer
-        .Failed(reason) => .PhaseChanged(.DownloadError(reason))
+/// A fresh scan must match the unconsumed part of the approved offer exactly.
+/// Only a two-model offer can continue after its first successful installation.
+priv fn next_transfer(
+    approved: sin_audios.models.DownloadPlan, checked: Update, completed: Option<sin_audios.models.Model>, stopped: bool,
+) -> Option<sin_audios.models.Model> {
+    if stopped { return .None }
+    let .Offer(plan) = checked else { return .None }
+    if completed.is_none() {
+        if plan != approved { return .None }
+        return .Some(plan.first())
+    }
+    if approved == .Both && completed is .Some(.Parakeet) && plan == .Silero { return .Some(.Silero) }
+    .None
+}
+
+priv fn download(
+    exe: str, approved: sin_audios.models.DownloadPlan,
+    stop: std.sync.Atomic<bool>, received: std.sync.Atomic<u64>,
+) -> Update needs { std.sys.Fs, sin_audios.winhttp.WinHttp } {
+    let completed: Option<sin_audios.models.Model> = .None
+    loop {
+        let checked = check_download(exe)
+        let .Some(model) = next_transfer(approved, checked, completed, stop.load(.Acquire)) else { return checked }
+        let offset: u64 = if completed.is_some() { approved.first().size() } else { 0 }
+        let result = provide { Progress.Download(stop, received, offset) } {
+            sin_audios.model_download.ensure_model(.Granted, exe, model)
+        }
+        match result {
+            .LocalValid | .Downloaded => completed = .Some(model)
+            .Cancelled => return checked
+            .Failed(reason) => return .PhaseChanged(.DownloadError(reason))
+        }
     }
 }
 
@@ -123,10 +146,7 @@ priv fn work(
         if requests.is_closed() { return }
         let update: Update = match move request {
             .Check => after_setup(setup(launch.exe), pending.is_some())
-            .Download(model) => {
-                let result = provide { Progress.Download(stop, received) } { download(launch.exe, model) }
-                after_setup(result, pending.is_some())
-            }
+            .Download(plan) => after_setup(download(launch.exe, plan, stop, received), pending.is_some())
             .Scan(folder) => {
                 generation += 1
                 review_folder(folder, generation, mut pending)

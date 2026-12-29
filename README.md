@@ -38,7 +38,7 @@ The scanner recognizes `.opus`, `.ogg`, `.oga`, `.m4a`, `.mp3`, `.wav`, `.flac`,
 1. Extract `sin-audios.exe` from the [test build ZIP](docs/development.md#manual-windows-x64-build)
    and open it in its own folder. No Hex installation is needed. The app
    extracts the engine and licenses to `engine\3.9.1` beside the executable.
-2. Approve each model download when prompted. The app saves both files in
+2. Review the listed models and approve the download once. The app saves them in
    `models` next to the executable. You can reuse this folder from a previous build.
 3. Save your voice notes to a local folder. Paste its path into the app,
    select **Scan**, review the file count, and select **Start**.

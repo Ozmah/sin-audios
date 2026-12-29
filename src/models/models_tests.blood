@@ -2,9 +2,9 @@ namespace sin_audios.models
 
 priv fn assert_download(action: Action, next: Model, total: u64) {
     match action {
-        .Download { next: got, total_bytes } => {
-            assert got == next
-            assert total_bytes == total
+        .Download(plan) => {
+            assert plan.first() == next
+            assert plan.size() == total
         }
         _ => assert false
     }
@@ -67,15 +67,16 @@ test "paths stay in models beside the executable and reject unsafe forms" {
 }
 
 test "pending download selects next model and exact total bytes" {
-    assert pending_bytes(.Missing, .Missing) == 740_749_632
-    assert pending_bytes(.Valid, .Missing) == 1_241_056
-    assert pending_bytes(.Damaged, .Valid) == 739_508_576
-    assert pending_bytes(.Valid, .Damaged) == 1_241_056
-    assert pending_bytes(.Valid, .Valid) == 0
-    assert next_download(.Missing, .Missing) is .Some(.Parakeet)
-    assert next_download(.Damaged, .Valid) is .Some(.Parakeet)
-    assert next_download(.Valid, .Missing) is .Some(.Silero)
-    assert next_download(.Valid, .Valid) is .None
+    assert download_plan(.Missing, .Missing) is .Some(.Both)
+    assert download_plan(.Damaged, .Missing) is .Some(.Both)
+    assert download_plan(.Missing, .Damaged) is .Some(.Both)
+    assert download_plan(.Damaged, .Valid) is .Some(.Parakeet)
+    assert download_plan(.Valid, .Missing) is .Some(.Silero)
+    assert download_plan(.Valid, .Damaged) is .Some(.Silero)
+    assert download_plan(.Valid, .Valid) is .None
+    assert DownloadPlan.Both.first() == .Parakeet && DownloadPlan.Both.size() == 740_749_632
+    assert DownloadPlan.Parakeet.first() == .Parakeet && DownloadPlan.Parakeet.size() == 739_508_576
+    assert DownloadPlan.Silero.first() == .Silero && DownloadPlan.Silero.size() == 1_241_056
 }
 
 test "download policy notifies with model order and total bytes" {
@@ -92,10 +93,10 @@ test "unsafe health blocks all downloads without network" {
     assert decide(.Unsafe, .Missing, false, report) is .BlockedUnsafe
     assert decide(.Missing, .Unsafe, true, report) is .BlockedUnsafe
     assert decide(.Unsafe, .Unsafe, true, report) is .BlockedUnsafe
-    assert next_download(.Unsafe, .Missing) is .None
-    assert next_download(.Missing, .Unsafe) is .None
-    assert pending_bytes(.Unsafe, .Missing) == 0
-    assert pending_bytes(.Missing, .Unsafe) == 0
+    assert download_plan(.Unsafe, .Missing) is .None
+    assert download_plan(.Missing, .Unsafe) is .None
+    assert download_plan(.Unsafe, .Damaged) is .None
+    assert download_plan(.Damaged, .Unsafe) is .None
 }
 
 test "valid models without receipt prepare locally without downloading" {
