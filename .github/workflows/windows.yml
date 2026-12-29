@@ -11,8 +11,8 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 40
     env:
-      BLOOD_VERSION: '0.0.24'
-      BLOOD_SHA256: 4ccd1918b849cb54553112a2b00e8241a4e9b2b5f195dd6adef20937a86e1ab2
+      BLOOD_VERSION: '0.0.26'
+      BLOOD_SHA256: 99ce754484151e748bb0a02d67c5e2889c25ba56f1b1a805a28bc4d96d3f3cbb
       GIT_TERMINAL_PROMPT: '0'
     steps:
       - name: Keep LF endings for Blood sources and locked packages

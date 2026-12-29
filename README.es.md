@@ -20,7 +20,7 @@ encontrarás el texto en `C:\Audios\Transcripciones\viernes.txt`.
 Si ya existe un archivo con el nombre de alguna de las transcripciones,
 la aplicación se detiene antes de iniciar el lote.
 
-La aplicación usa Blood 0.0.24 y su biblioteca de interfaz gráfica nativa.
+La aplicación usa Blood 0.0.26 y su biblioteca de interfaz gráfica nativa.
 Hex 3.9.1 usa Silero VAD para detectar la voz y Parakeet TDT v3 para convertirla
 en texto. Cada vez que abres la aplicación, esta verifica el tamaño y el hash
 SHA-256 de ambos modelos.

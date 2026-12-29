@@ -3,11 +3,11 @@
 Operational guide for subagents implementing and testing sin-audios.
 
 ## Toolchain
-- Implement and test only with installed Blood 0.0.24; do not use dev as reference for that version.
+- Implement and test only with installed Blood 0.0.26; do not use dev as reference for that version.
 - Consult `share/blood/skill/SKILL.md` and local `std.sig`/`pkg.sig` signatures first.
 - UI uses official blood.ui (package `ui`); no substitutes or scripts as implementation.
 - Code and docs in English; UI strings EN/ES.
-- WSL path: `/mnt/c/Users/strif/AppData/Local/Programs/Blood`; `blood` abbreviates `bin/blood.exe` there.
+- WSL path: `/mnt/c/Users/strif/AppData/Local/Programs/Blood-0.0.26`; `blood` abbreviates `bin/blood.exe` there.
 
 ## Build and verification
 - Keep sources in WSL; compile native Windows x64; `-o` is an approved absolute Windows path, never in WSL.

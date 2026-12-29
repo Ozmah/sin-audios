@@ -1,9 +1,13 @@
 # Developing sin-audios
 
-Use Blood 0.0.24 with the checked-in lockfile. `src/core/` owns transcription and batch
+Use Blood 0.0.26 with the checked-in lockfile. `src/core/` owns transcription and batch
 state. `src/application/job.blood` decides which action comes next; `job_runner.blood`
 performs it. Filesystem, Hex, model, platform and desktop adapters live in their own
 directories under `src/`.
+
+On Windows, invoke the pinned compiler directly when multiple versions are installed.
+For upgrades, update the manifest pin, lockfile, CI archive digest and bundled notice
+sizes and hashes together. Verify the compact `--list` format against the VM driver.
 
 Unit tests sit beside their modules. Blood also selects transitive callers, so filter
 by the full namespace **including the trailing dot** and inspect the list first:
@@ -26,8 +30,8 @@ Once `.github/workflows/windows.yml` is on the default branch, open **Actions â†
 Windows x64 test build â†’ Run workflow** and select a trusted revision. Pushing
 commits does not start this workflow.
 
-The disposable Windows runner verifies the SHA-256 of the [Blood 0.0.24 Windows
-archive](https://github.com/anomalyco/blood/releases/tag/v0.0.24) before extraction.
+The disposable Windows runner verifies the SHA-256 of the [Blood 0.0.26 Windows
+archive](https://github.com/anomalyco/blood/releases/tag/v0.0.26) before extraction.
 Only the runner uses `blood pkg fetch` to populate its empty package cache. Any
 change to `package.lock` stops the job. Check, lint, VM tests and build run frozen.
 
@@ -62,9 +66,9 @@ Damaged files move aside before publication; interruption can leave a backup
 and an empty slot. Unsafe paths, links and `current-version` block setup.
 Directory checks are snapshots, not locks: use a private, writable directory.
 
-## Blood 0.0.24 VM refusals
+## Blood 0.0.26 VM refusals
 
-The VM refused these tests with `host effects require native execution`. Keep them
+The same five tests as in 0.0.24 returned `host effects require native execution`. Keep them
 in the normal selection and recheck them on upgrade. They are not passing tests.
 
 - `sin_audios.engine`: `derives root and engine paths from the executable path`; `verified engine accessors return copies of launcher and root`.

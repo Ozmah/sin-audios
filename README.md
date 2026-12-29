@@ -19,7 +19,7 @@ For example, the transcript for `C:\Audios\viernes.opus` goes in
 `C:\Audios\Transcripciones\viernes.txt`.
 If a transcript would overwrite an existing file, the app stops before starting the batch.
 
-The desktop app uses Blood 0.0.24 and its native UI toolkit. Hex 3.9.1 runs
+The desktop app uses Blood 0.0.26 and its native UI toolkit. Hex 3.9.1 runs
 Silero VAD to detect speech and Parakeet TDT v3 to turn it into text. At startup,
 the app checks both models against their expected sizes and SHA-256 hashes.
 

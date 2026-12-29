@@ -29,8 +29,8 @@ priv fn notices() -> Vec<Asset> {
             sha256: "ad9928397daf22f349fc764c24d917c309d9c6acede7318375dc757462b616df" },
         Asset { id: 306, name: "BLOOD-LICENSE.txt", size: 1064,
             sha256: "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" },
-        Asset { id: 307, name: "BLOOD-THIRD-PARTY-NOTICES.md", size: 26_387,
-            sha256: "cd28d853c550438c5d757680e8db4dc43f82980d161c6e20ef9489913110eaab" },
+        Asset { id: 307, name: "BLOOD-THIRD-PARTY-NOTICES.md", size: 27_891,
+            sha256: "0920dac6e3c806e9d752e8ce3a78fa1b67db77ad0dd921880f85cd349963d9d5" },
         Asset { id: 308, name: "UNICODE-LICENSE.txt", size: 1995,
             sha256: "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96" },
     ]

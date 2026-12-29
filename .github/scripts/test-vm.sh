@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# CI driver for Blood 0.0.24 compact output. Never run an unverified selection.
+# CI driver for Blood 0.0.26 compact output. Never run an unverified selection.
 set -euo pipefail
 export LC_ALL=C
 shopt -s globstar
@@ -33,7 +33,8 @@ check_selection() {
   local summary="ok listed=$count picked=$count executed=0 passed=0 failed=0 skipped=0 refused=0"
   [[ ${listing##*$'\n'} == "$summary" ]] || fail "$listing"
   [[ ${listing%%$'\n'*} == 'query-v2 test scope=reaching' ]] || fail "$listing"
-  actual=$(sed -E '1d; $d; s/ \(depth 0, Direct\) (native|vm)$//' <<< "$listing" | sort)
+  # Since 0.0.26, --list reports the plan without preparing an engine.
+  actual=$(sed -E '1d; $d; s/ \(depth 0, Direct\)$//' <<< "$listing" | sort)
   [[ "$actual" == "$expected" ]] || fail "Unexpected selection for $ns: $listing"
 }
 
