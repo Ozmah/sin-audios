@@ -1,4 +1,4 @@
-namespace fu_waudios.hex_response
+namespace sin_audios.hex_response
 
 /// Protocol version emitted by `hex transcribe --json`.
 priv const PROTOCOL_VERSION: u64 = 6
@@ -25,7 +25,7 @@ priv struct ErrorResponse {
 }
 
 /// Interprets the stdout of `hex transcribe --json` for the given exit code.
-pub fn interpret(exit_code: u32, stdout: [u8]) -> fu_waudios.transcription.Outcome {
+pub fn interpret(exit_code: u32, stdout: [u8]) -> sin_audios.transcription.Outcome {
     if exit_code == 130 {
         return .Cancelled
     }
@@ -39,7 +39,7 @@ pub fn interpret(exit_code: u32, stdout: [u8]) -> fu_waudios.transcription.Outco
         if response.version != PROTOCOL_VERSION || response.status != "transcript" {
             return .Error(.InvalidResponse)
         }
-        match fu_waudios.transcription.Transcript.new(move response.text) {
+        match sin_audios.transcription.Transcript.new(move response.text) {
             .Ok(transcript) => .Transcript(transcript)
             .Err(error) => .Error(error)
         }
@@ -76,7 +76,7 @@ priv fn is_blank(text: str) -> bool {
     true
 }
 
-priv fn interpret_error(exit_code: u32, code: str) -> fu_waudios.transcription.Outcome {
+priv fn interpret_error(exit_code: u32, code: str) -> sin_audios.transcription.Outcome {
     if is_blank(code) {
         return .Error(.InvalidResponse)
     }

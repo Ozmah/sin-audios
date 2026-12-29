@@ -1,12 +1,12 @@
-namespace fu_waudios
+namespace sin_audios
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, std.tasks.PoolTasks, fu_waudios.executable.Kernel, fu_waudios.winhttp.WinHttp } {
-        let launch = fu_waudios.desktop.Launch {
-            exe: fu_waudios.executable.current().unwrap_or(""),
+    provide { std.sys.Host, ui.WindowHost, std.tasks.PoolTasks, sin_audios.executable.Kernel, sin_audios.winhttp.WinHttp } {
+        let launch = sin_audios.desktop.Launch {
+            exe: sin_audios.executable.current().unwrap_or(""),
             system: std.sys.Env.var_non_empty("SystemRoot").unwrap_or(""),
             temp: std.sys.Env.var_non_empty("TEMP").unwrap_or(""),
         }
-        fu_waudios.desktop.run(launch)
+        sin_audios.desktop.run(launch)
     }
 }

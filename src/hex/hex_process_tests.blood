@@ -1,4 +1,4 @@
-namespace fu_waudios.hex_process
+namespace sin_audios.hex_process
 
 priv fn fixture() -> Config {
     Config {
@@ -17,14 +17,14 @@ priv fn assert_build_error(move result: Result<std.sys.Command, BuildError>, exp
     }
 }
 
-priv fn assert_transcript(move outcome: fu_waudios.transcription.Outcome, expected: str) {
+priv fn assert_transcript(move outcome: sin_audios.transcription.Outcome, expected: str) {
     match outcome {
         .Transcript(transcript) => assert transcript.text() == expected
         _ => assert false
     }
 }
 
-priv fn assert_error(move outcome: fu_waudios.transcription.Outcome, expected: fu_waudios.transcription.TranscriptionError) {
+priv fn assert_error(move outcome: sin_audios.transcription.Outcome, expected: sin_audios.transcription.TranscriptionError) {
     match outcome {
         .Error(error) => assert error == expected
         _ => assert false

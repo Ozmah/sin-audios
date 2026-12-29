@@ -1,0 +1,86 @@
+name: Windows x64 test build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    env:
+      BLOOD_VERSION: '0.0.24'
+      BLOOD_SHA256: 4ccd1918b849cb54553112a2b00e8241a4e9b2b5f195dd6adef20937a86e1ab2
+      GIT_TERMINAL_PROMPT: '0'
+    steps:
+      - name: Keep LF endings for Blood sources and locked packages
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify and unpack the Windows Blood toolchain
+        run: |
+          $version = $env:BLOOD_VERSION
+          $file = "blood-$version-windows-x86_64.zip"
+          $zip = Join-Path $env:RUNNER_TEMP $file
+          $root = Join-Path $env:RUNNER_TEMP 'blood'
+          Invoke-WebRequest "https://github.com/anomalyco/blood/releases/download/v$version/$file" -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $env:BLOOD_SHA256) {
+            throw 'Blood archive SHA-256 mismatch'
+          }
+          Expand-Archive -LiteralPath $zip -DestinationPath $root
+          if (!(Test-Path "$root\bin\blood.exe" -PathType Leaf) -or
+              !(Test-Path "$root\share\blood\std-store\sysroot.k2" -PathType Leaf)) {
+            throw 'Incomplete Blood toolchain'
+          }
+          "$root\bin" >> $env:GITHUB_PATH
+
+      - name: Populate the empty runner cache from package.lock
+        run: |
+          $before = (Get-FileHash package.lock).Hash
+          blood.exe pkg fetch
+          if ($LASTEXITCODE -ne 0) { throw 'Package fetch failed' }
+          if ((Get-FileHash package.lock).Hash -ne $before) { throw 'package.lock changed' }
+
+      - name: Check
+        run: blood.exe --frozen check
+
+      - name: Lint and check for dead code
+        shell: bash
+        run: |
+          lint=$(blood.exe --frozen lint --dead --entry sin_audios.main 2>&1) || { echo "$lint"; exit 1; }
+          echo "$lint"
+          grep -q '^total: 0 dead ' <<< "$lint"
+
+      - name: Verify selection and run unit tests in the VM
+        shell: bash
+        run: bash .github/scripts/test-vm.sh
+
+      - name: Build sin-audios.exe
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'Missing MSVC x64 build tools' }
+          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -Arch amd64 -HostArch amd64 -SkipAutomaticLocation | Out-Null
+          $env:BLOOD_CC = "$env:ProgramFiles\LLVM\bin\clang.exe"
+          if (!(Test-Path $env:BLOOD_CC) -or !(Test-Path "$env:ProgramFiles\LLVM\bin\lld-link.exe")) {
+            throw 'Missing LLVM toolchain'
+          }
+          $exe = Join-Path $env:RUNNER_TEMP 'sin-audios.exe'
+          blood.exe --frozen build sin_audios.main -o $exe
+          if ($LASTEXITCODE -ne 0) { throw 'Windows build failed' }
+          if ((Get-Item -LiteralPath $exe).Length -eq 0) { throw 'Empty executable' }
+          "sin-audios.exe SHA-256: $((Get-FileHash $exe -Algorithm SHA256).Hash)" >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload the unsigned test executable
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sin-audios-windows-x64
+          path: ${{ runner.temp }}/sin-audios.exe
+          if-no-files-found: error
+          retention-days: 7

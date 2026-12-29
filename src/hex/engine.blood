@@ -1,4 +1,4 @@
-namespace fu_waudios.engine
+namespace sin_audios.engine
 
 /// Extracted Hex 3.9.1 engine layout beside the executable: `<root>\engine\3.9.1`.
 priv const ENGINE_DIR_NAME: str = "engine"
@@ -40,17 +40,17 @@ pub fn Engine.root(engine: Engine) -> str {
 /// Check the original verified pair again before every child process, without rehashing.
 pub fn Engine.intact(engine: Engine) -> bool needs { std.sys.Fs } {
     let directory = engine_directory(engine.root)
-    fu_waudios.windows_paths.directory_safe(directory) && !current_version_present(directory) &&
-        fu_waudios.integrity.unchanged(engine.launcher_stamp, engine.launcher) &&
-        fu_waudios.integrity.unchanged(engine.binary_stamp, engine_path(directory, BINARY_NAME))
+    sin_audios.windows_paths.directory_safe(directory) && !current_version_present(directory) &&
+        sin_audios.integrity.unchanged(engine.launcher_stamp, engine.launcher) &&
+        sin_audios.integrity.unchanged(engine.binary_stamp, engine_path(directory, BINARY_NAME))
 }
 
 /// Absolute parent directory of an executable file path, or `None` for unsafe form.
 priv fn root_directory(exe_path: str) -> Option<str> {
-    if !fu_waudios.integrity.file_path_shape(exe_path) { return .None }
+    if !sin_audios.integrity.file_path_shape(exe_path) { return .None }
     let .Some(parent_view) = std.path.parent_view_in(.Windows, exe_path) else { return .None }
     let parent = parent_view.to_owned()
-    if !fu_waudios.windows_paths.is_drive_path(parent) { return .None }
+    if !sin_audios.windows_paths.is_drive_path(parent) { return .None }
     .Some(parent)
 }
 
@@ -77,7 +77,7 @@ priv fn current_version_present(directory: str) -> bool needs { std.sys.Fs } {
 
 /// Verifies one engine file by size bound, no-follow open, identity, and full SHA-256.
 priv fn verify_file(path: str, expected: str, limit: u64) -> Option<std.sys.Stat> needs { std.sys.Fs } {
-    match fu_waudios.integrity.inspect(path, .Bounded(limit), expected) {
+    match sin_audios.integrity.inspect(path, .Bounded(limit), expected) {
         .Valid(stamp) => .Some(stamp),
         _ => .None,
     }
@@ -94,7 +94,7 @@ priv fn verify_file(path: str, expected: str, limit: u64) -> Option<std.sys.Stat
 pub fn inspect(exe_path: str) -> Option<Engine> needs { std.sys.Fs } {
     let .Some(root) = root_directory(exe_path) else { return .None }
     let directory = engine_directory(root)
-    if !fu_waudios.windows_paths.directory_safe(directory) || current_version_present(directory) {
+    if !sin_audios.windows_paths.directory_safe(directory) || current_version_present(directory) {
         return .None
     }
     let launcher = engine_path(directory, LAUNCHER_NAME)
@@ -106,9 +106,9 @@ pub fn inspect(exe_path: str) -> Option<Engine> needs { std.sys.Fs } {
         return .None
     }
     let stable = !current_version_present(directory) &&
-        fu_waudios.windows_paths.directory_safe(directory) &&
-        fu_waudios.integrity.unchanged(launcher_stamp, launcher) &&
-        fu_waudios.integrity.unchanged(binary_stamp, binary)
+        sin_audios.windows_paths.directory_safe(directory) &&
+        sin_audios.integrity.unchanged(launcher_stamp, launcher) &&
+        sin_audios.integrity.unchanged(binary_stamp, binary)
     if !stable { return .None }
     .Some(Engine { launcher, root, launcher_stamp, binary_stamp })
 }

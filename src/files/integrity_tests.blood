@@ -1,4 +1,4 @@
-namespace fu_waudios.integrity
+namespace sin_audios.integrity
 
 priv fn sample_stat(len: u64, nlink: u64) -> std.sys.Stat {
     std.sys.Stat {
@@ -16,14 +16,14 @@ test "pins the shared verification read block" {
 }
 
 test "rejects unsafe file path shapes" {
-    assert file_path_shape("C:\\Apps\\fu_waudios.exe")
-    assert !file_path_shape("fu_waudios.exe")
-    assert !file_path_shape(".\\fu_waudios.exe")
-    assert !file_path_shape("\\Apps\\fu_waudios.exe")
-    assert !file_path_shape("C:fu_waudios.exe")
-    assert !file_path_shape("C:\\Apps\\..\\fu_waudios.exe")
-    assert !file_path_shape("\\\\server\\share\\fu_waudios.exe")
-    assert !file_path_shape("\\\\?\\C:\\Apps\\fu_waudios.exe")
+    assert file_path_shape("C:\\Apps\\sin-audios.exe")
+    assert !file_path_shape("sin-audios.exe")
+    assert !file_path_shape(".\\sin-audios.exe")
+    assert !file_path_shape("\\Apps\\sin-audios.exe")
+    assert !file_path_shape("C:sin-audios.exe")
+    assert !file_path_shape("C:\\Apps\\..\\sin-audios.exe")
+    assert !file_path_shape("\\\\server\\share\\sin-audios.exe")
+    assert !file_path_shape("\\\\?\\C:\\Apps\\sin-audios.exe")
     assert !file_path_shape("C:\\Apps\\")
     assert !file_path_shape("C:\\")
     assert !file_path_shape("")

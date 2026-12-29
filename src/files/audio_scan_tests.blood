@@ -1,11 +1,11 @@
-namespace fu_waudios.audio_scan
+namespace sin_audios.audio_scan
 
 priv fn entry(name: str, kind: std.sys.FileKind) -> std.sys.DirEntry {
     std.sys.DirEntry { name: name.clone(), kind, hidden: false }
 }
 
-priv fn existing_target(path: str) -> fu_waudios.txt_writer.Target {
-    .Existing(fu_waudios.txt_writer.Stamp {
+priv fn existing_target(path: str) -> sin_audios.txt_writer.Target {
+    .Existing(sin_audios.txt_writer.Stamp {
         path: path.clone(),
         dev: 7,
         inode: 42,
@@ -37,17 +37,17 @@ test "candidate_names keeps only supported regular files in listing order" {
 test "existing_txt counts only rows with Existing targets in a mixed review" {
     let missing = build_row(
         "C:\\Audios",
-        fu_waudios.output_names.PlanRow { audio: "nuevo.mp3", txt: "nuevo.txt" },
+        sin_audios.output_names.PlanRow { audio: "nuevo.mp3", txt: "nuevo.txt" },
         .Missing,
     )?
     let existing_one = build_row(
         "C:\\Audios",
-        fu_waudios.output_names.PlanRow { audio: "uno.ogg", txt: "uno.txt" },
+        sin_audios.output_names.PlanRow { audio: "uno.ogg", txt: "uno.txt" },
         existing_target("C:\\Audios\\Transcripciones\\uno.txt"),
     )?
     let existing_two = build_row(
         "C:\\Audios",
-        fu_waudios.output_names.PlanRow { audio: "dos.wav", txt: "dos.txt" },
+        sin_audios.output_names.PlanRow { audio: "dos.wav", txt: "dos.txt" },
         existing_target("C:\\Audios\\Transcripciones\\dos.txt"),
     )?
     let rows: Vec<Row> = [missing, existing_one, existing_two]
@@ -64,7 +64,7 @@ test "scanned regular entries feed the unmodified output plan order and collisio
         entry("folder.wav", .Dir),
         entry("bad.mp3.tmp", .File),
     ]
-    let rows = fu_waudios.output_names.plan(candidate_names(entries))
+    let rows = sin_audios.output_names.plan(candidate_names(entries))
     assert rows.len() == 3
     assert rows[0].audio == "meeting-ogg.flac" && rows[0].txt == "meeting-ogg.txt"
     assert rows[1].audio == "meeting.mp3" && rows[1].txt == "meeting.txt"
@@ -74,7 +74,7 @@ test "scanned regular entries feed the unmodified output plan order and collisio
 test "build_row maps original audio and target txt under Transcripciones" {
     let row = build_row(
         "C:\\Audios\\mi nota",
-        fu_waudios.output_names.PlanRow { audio: "Mi.Canción.MP3", txt: "Mi.Canción.txt" },
+        sin_audios.output_names.PlanRow { audio: "Mi.Canción.MP3", txt: "Mi.Canción.txt" },
         .Missing,
     )?
     assert row.audio == "C:\\Audios\\mi nota\\Mi.Canción.MP3"
@@ -85,7 +85,7 @@ test "build_row maps original audio and target txt under Transcripciones" {
 test "build_row handles drive root, trailing separators and forward slashes" {
     let root = build_row(
         "C:\\",
-        fu_waudios.output_names.PlanRow { audio: "a.wav", txt: "a.txt" },
+        sin_audios.output_names.PlanRow { audio: "a.wav", txt: "a.txt" },
         .Missing,
     )?
     assert root.audio == "C:\\a.wav"
@@ -93,7 +93,7 @@ test "build_row handles drive root, trailing separators and forward slashes" {
 
     let slash = build_row(
         "c:/Audios/",
-        fu_waudios.output_names.PlanRow { audio: "b.mp3", txt: "b.txt" },
+        sin_audios.output_names.PlanRow { audio: "b.mp3", txt: "b.txt" },
         .Missing,
     )?
     assert slash.audio == "c:/Audios/b.mp3"
@@ -101,7 +101,7 @@ test "build_row handles drive root, trailing separators and forward slashes" {
 
     let slash_no_trailer = build_row(
         "c:/Audios",
-        fu_waudios.output_names.PlanRow { audio: "b.mp3", txt: "b.txt" },
+        sin_audios.output_names.PlanRow { audio: "b.mp3", txt: "b.txt" },
         .Missing,
     )?
     assert slash_no_trailer.audio == "c:/Audios/b.mp3"
@@ -112,7 +112,7 @@ test "build_row preserves an existing target fixture" {
     let txt_path = "C:\\Audios\\Transcripciones\\nota.txt"
     let row = build_row(
         "C:\\Audios",
-        fu_waudios.output_names.PlanRow { audio: "nota.MP3", txt: "nota.txt" },
+        sin_audios.output_names.PlanRow { audio: "nota.MP3", txt: "nota.txt" },
         existing_target(txt_path),
     )?
     assert row.audio == "C:\\Audios\\nota.MP3"
@@ -123,7 +123,7 @@ test "build_row preserves an existing target fixture" {
 test "build_row rejects unsafe targets and empty listings have no input" {
     assert build_row(
         "C:\\Audios",
-        fu_waudios.output_names.PlanRow { audio: "a.mp3", txt: "a.txt" },
+        sin_audios.output_names.PlanRow { audio: "a.mp3", txt: "a.txt" },
         .Unsafe,
     ) is .Err(.UnsafeTarget)
     let empty: Vec<std.sys.DirEntry> = []

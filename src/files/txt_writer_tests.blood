@@ -1,4 +1,4 @@
-namespace fu_waudios.txt_writer
+namespace sin_audios.txt_writer
 
 priv fn test_path() -> str {
     "C:\\Users\\Test\\Transcripciones\\nota.txt"

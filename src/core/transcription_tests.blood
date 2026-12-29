@@ -1,4 +1,4 @@
-namespace fu_waudios.transcription
+namespace sin_audios.transcription
 
 test "constructor rejects empty and basic-whitespace-only text" {
     assert Transcript.new("") is .Err(.InvalidResponse)

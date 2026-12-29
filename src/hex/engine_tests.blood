@@ -1,4 +1,4 @@
-namespace fu_waudios.engine
+namespace sin_audios.engine
 
 test "pins Hex 3.9.1 digests names and size limits" {
     assert ENGINE_DIR_NAME == "engine"
@@ -15,19 +15,19 @@ test "pins Hex 3.9.1 digests names and size limits" {
 }
 
 test "derives root and engine paths from the executable path" {
-    match root_directory("C:\\Apps\\fu_waudios.exe") {
+    match root_directory("C:\\Apps\\sin-audios.exe") {
         .Some(root) => assert root == "C:\\Apps"
         .None => assert false
     }
-    match root_directory("D:\\Portable\\sub\\fu_waudios.exe") {
+    match root_directory("D:\\Portable\\sub\\sin-audios.exe") {
         .Some(root) => assert root == "D:\\Portable\\sub"
         .None => assert false
     }
-    match root_directory("C:\\fu_waudios.exe") {
+    match root_directory("C:\\sin-audios.exe") {
         .Some(root) => assert root == "C:\\"
         .None => assert false
     }
-    match root_directory("C:/Apps/fu_waudios.exe") {
+    match root_directory("C:/Apps/sin-audios.exe") {
         .Some(root) => assert root == "C:/Apps"
         .None => assert false
     }
@@ -40,20 +40,20 @@ test "derives root and engine paths from the executable path" {
 }
 
 test "rejects unsafe executable path shapes" {
-    assert root_directory("fu_waudios.exe").is_none()
-    assert root_directory(".\\fu_waudios.exe").is_none()
-    assert root_directory("\\Apps\\fu_waudios.exe").is_none()
-    assert root_directory("C:fu_waudios.exe").is_none()
-    assert root_directory("C:\\Apps\\..\\fu_waudios.exe").is_none()
-    assert root_directory("\\\\server\\share\\fu_waudios.exe").is_none()
-    assert root_directory("\\\\?\\C:\\Apps\\fu_waudios.exe").is_none()
+    assert root_directory("sin-audios.exe").is_none()
+    assert root_directory(".\\sin-audios.exe").is_none()
+    assert root_directory("\\Apps\\sin-audios.exe").is_none()
+    assert root_directory("C:sin-audios.exe").is_none()
+    assert root_directory("C:\\Apps\\..\\sin-audios.exe").is_none()
+    assert root_directory("\\\\server\\share\\sin-audios.exe").is_none()
+    assert root_directory("\\\\?\\C:\\Apps\\sin-audios.exe").is_none()
     assert root_directory("C:\\Apps\\").is_none()
     assert root_directory("C:\\").is_none()
     assert root_directory("").is_none()
 }
 
 test "verified engine accessors return copies of launcher and root" {
-    match root_directory("C:\\Apps\\fu_waudios.exe") {
+    match root_directory("C:\\Apps\\sin-audios.exe") {
         .Some(root) => {
             let directory = engine_directory(root)
             let launcher = engine_path(directory, LAUNCHER_NAME)

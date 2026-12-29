@@ -1,4 +1,4 @@
-namespace fu_waudios.integrity
+namespace sin_audios.integrity
 
 /// Verification read block; keeps SHA-256 inspection memory bounded.
 priv const HASH_BLOCK: u64 = 1_048_576
@@ -20,7 +20,7 @@ pub enum SizeRule {
 
 /// Absolute drive-form path that names a file, not a root or trailing-separator path.
 pub fn file_path_shape(path: str) -> bool {
-    if !fu_waudios.windows_paths.is_drive_path(path) { return false }
+    if !sin_audios.windows_paths.is_drive_path(path) { return false }
     let n = path.len()
     if n <= 3 { return false }
     !std.path.is_sep_in(.Windows, path.byte(n - 1))
@@ -94,7 +94,7 @@ pub fn inspect(path: str, rule: SizeRule, expected_sha256: str) -> Verdict needs
     if !file_path_shape(path) { return .Unsafe }
     let .Some(parent_view) = std.path.parent_view_in(.Windows, path) else { return .Unsafe }
     let parent = parent_view.to_owned()
-    if !fu_waudios.windows_paths.directory_safe(parent) { return .Unsafe }
+    if !sin_audios.windows_paths.directory_safe(parent) { return .Unsafe }
 
     let path_stat = match (try std.sys.Fs.lstat(path)) {
         .Ok(value) => value,

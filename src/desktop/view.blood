@@ -1,6 +1,6 @@
-namespace fu_waudios.desktop
+namespace sin_audios.desktop
 
-/// Renders one frame of the fu-waudios desktop window for `s`.
+/// Renders one frame of the sin-audios desktop window for `s`.
 pub fn draw(_id: u64, s: State, mut v: ui.View<Msg>) {
     let page = v.style(ui.Style.plain().with_bg(view_color_page()).with_color(view_color_lime()))
     v.col("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill, style: page }) { mut v =>
@@ -36,7 +36,7 @@ priv fn view_brand(mut v: ui.View<Msg>) {
                 view_line(mut v, "line-3", 22.0)
             }
         }
-        v.text("wordmark", "fu-waudios", word)
+        v.text("wordmark", "sin-audios", word)
     }
 }
 
@@ -132,6 +132,23 @@ priv fn view_folder_input(mut v: ui.View<Msg>, spanish: bool, folder: str) {
     }
 }
 
+priv fn download_notice(spanish: bool, reason: sin_audios.model_download.Failure) -> str {
+    match reason {
+        .NotAuthorized => view_tr(spanish, "La descarga requiere tu autorización.", "The download requires your approval.")
+        .InvalidExecutable => view_tr(spanish, "No se pudo verificar la ubicación de la aplicación.", "Could not verify the app location.")
+        .UnsafeDirectory => view_tr(spanish, "No se pudo validar la carpeta de modelos.", "Could not validate the models folder.")
+        .DirectoryFailed => view_tr(spanish, "No se pudo crear la carpeta de modelos.", "Could not create the models folder.")
+        .UnsafeTarget => view_tr(spanish, "No se pudo validar el archivo de destino.", "Could not validate the destination file.")
+        .Network => view_tr(spanish, "Falló la conexión durante la descarga.", "The connection failed during download.")
+        .RedirectRejected => view_tr(spanish, "Se rechazó una redirección de la descarga.", "A download redirect was rejected.")
+        .InvalidResponse => view_tr(spanish, "El servidor devolvió una respuesta no válida.", "The server returned an invalid response.")
+        .WriteFailed => view_tr(spanish, "No se pudo escribir el archivo temporal.", "Could not write the temporary file.")
+        .VerificationFailed => view_tr(spanish, "No se pudo verificar el modelo descargado.", "Could not verify the downloaded model.")
+        .PublishFailed => view_tr(spanish, "No se pudo instalar el modelo verificado.", "Could not install the verified model.")
+        .CleanupPending => view_tr(spanish, "No se pudo eliminar el archivo temporal de forma segura.", "Could not safely remove the temporary file.")
+    }
+}
+
 priv fn view_phase(mut v: ui.View<Msg>, s: State) {
     match s.phase {
         .Checking => {
@@ -145,9 +162,14 @@ priv fn view_phase(mut v: ui.View<Msg>, s: State) {
                 view_primary_button(mut v, "retry", view_tr(s.spanish, "Reintentar", "Retry"), Msg.Retry)
             }
         }
-        .ModelError => {
-            view_title(mut v, view_tr(s.spanish, "Error de modelos", "Model error"))
-            view_notice(mut v, view_tr(s.spanish, "No se pudieron verificar los modelos locales.", "Local models could not be verified."))
+        .ModelError | .DownloadError(_) => {
+            if s.phase is .DownloadError(reason) {
+                view_title(mut v, view_tr(s.spanish, "Error de descarga", "Download error"))
+                view_notice(mut v, download_notice(s.spanish, reason))
+            } else {
+                view_title(mut v, view_tr(s.spanish, "Error de modelos", "Model error"))
+                view_notice(mut v, view_tr(s.spanish, "No se pudieron verificar los modelos locales.", "Local models could not be verified."))
+            }
             v.row("actions", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, gap: 10.0, align: ui.Align.Center }) { mut v =>
                 view_primary_button(mut v, "retry", view_tr(s.spanish, "Reintentar", "Retry"), Msg.Retry)
             }

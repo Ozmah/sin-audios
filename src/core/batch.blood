@@ -1,4 +1,4 @@
-namespace fu_waudios.batch
+namespace sin_audios.batch
 
 /// Lifecycle state of a sequential transcription batch.
 @derive(Copy, Eq)
@@ -55,11 +55,11 @@ pub struct Progress {
 
 /// Outcome accepted by the batch for the active attempt.
 pub enum Accepted {
-    Write(fu_waudios.transcription.Transcript)
+    Write(sin_audios.transcription.Transcript)
     NoSpeech
     UnreadableAudio
     Cancelled
-    Interrupted(fu_waudios.transcription.TranscriptionError)
+    Interrupted(sin_audios.transcription.TranscriptionError)
 }
 
 /// Sequential batch over a stable external plan of `total` records indexed `0..total`.
@@ -125,7 +125,7 @@ pub fn Batch.retry_attempt(b: Batch) -> Option<Attempt> {
 /// `.Transcript` yields `Accepted.Write` without counting or advancing until publication is
 /// confirmed. `NoSpeech` and `UnreadableAudio` count separately and advance; `Cancelled`
 /// stops at the same index; the three interruption errors require model revalidation.
-pub fn Batch.apply_outcome(mut b: Batch, attempt: Attempt, move outcome: fu_waudios.transcription.Outcome) -> Result<Accepted, BatchError> {
+pub fn Batch.apply_outcome(mut b: Batch, attempt: Attempt, move outcome: sin_audios.transcription.Outcome) -> Result<Accepted, BatchError> {
     check_attempt(b, attempt, .Transcribing)?
     match move outcome {
         .Transcript(transcript) => {

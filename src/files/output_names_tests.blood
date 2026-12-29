@@ -1,4 +1,4 @@
-namespace fu_waudios.output_names
+namespace sin_audios.output_names
 
 priv fn assert_row(rows: Vec<PlanRow>, index: u64, audio: str, txt: str) {
     assert rows[index].audio == audio
@@ -126,18 +126,18 @@ test "reserves natural names from later rows before assigning suffixes" {
 }
 
 test "validates reusable Windows components without trimming trailing dot or space" {
-    assert fu_waudios.windows_paths.safe_component("name .mp3")
-    assert fu_waudios.windows_paths.safe_component("safe.mp3")
-    assert fu_waudios.windows_paths.safe_component("console.mp3")
-    assert !fu_waudios.windows_paths.safe_component("name.mp3 ")
-    assert !fu_waudios.windows_paths.safe_component("name.mp3.")
-    assert !fu_waudios.windows_paths.safe_component("")
-    assert !fu_waudios.windows_paths.safe_component(".")
-    assert !fu_waudios.windows_paths.safe_component("..")
-    assert !fu_waudios.windows_paths.safe_component("dir/name.mp3")
-    assert !fu_waudios.windows_paths.safe_component("CON.mp3")
-    assert !fu_waudios.windows_paths.safe_component("COM¹.mp3")
-    assert !fu_waudios.windows_paths.safe_component("LPT³.wav")
+    assert sin_audios.windows_paths.safe_component("name .mp3")
+    assert sin_audios.windows_paths.safe_component("safe.mp3")
+    assert sin_audios.windows_paths.safe_component("console.mp3")
+    assert !sin_audios.windows_paths.safe_component("name.mp3 ")
+    assert !sin_audios.windows_paths.safe_component("name.mp3.")
+    assert !sin_audios.windows_paths.safe_component("")
+    assert !sin_audios.windows_paths.safe_component(".")
+    assert !sin_audios.windows_paths.safe_component("..")
+    assert !sin_audios.windows_paths.safe_component("dir/name.mp3")
+    assert !sin_audios.windows_paths.safe_component("CON.mp3")
+    assert !sin_audios.windows_paths.safe_component("COM¹.mp3")
+    assert !sin_audios.windows_paths.safe_component("LPT³.wav")
 }
 
 test "ignores trailing dot or space while keeping inner spaces before the extension" {

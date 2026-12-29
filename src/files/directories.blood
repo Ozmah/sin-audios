@@ -1,4 +1,4 @@
-namespace fu_waudios.directories
+namespace sin_audios.directories
 
 /// Only a missing final component may be created. Ancestors must already exist.
 @derive(Copy, Eq)
@@ -16,11 +16,11 @@ priv fn classify(result: Result<std.sys.Stat, std.sys.IoError>) -> State {
 }
 
 pub fn inspect(path: str) -> State needs { std.sys.Fs } {
-    if !fu_waudios.windows_paths.is_drive_path(path) || std.path.is_sep_in(.Windows, path.byte(path.len() - 1)) {
+    if !sin_audios.windows_paths.is_drive_path(path) || std.path.is_sep_in(.Windows, path.byte(path.len() - 1)) {
         return .Unsafe
     }
     let .Ok(parent) = (try std.path.parent_in(.Windows, path)) else { return .Unsafe }
-    if !fu_waudios.windows_paths.directory_safe(parent) { return .Unsafe }
+    if !sin_audios.windows_paths.directory_safe(parent) { return .Unsafe }
     classify(try std.sys.Fs.lstat(path))
 }
 
@@ -28,7 +28,7 @@ pub fn inspect(path: str) -> State needs { std.sys.Fs } {
 priv fn create(path: str) -> Result<(), Failure> needs { std.sys.Fs } {
     match (try std.sys.Fs.create_dir(path)) {
         .Err(error) if !(error.kind is .Exists) => .Err(.CreateFailed)
-        _ => if fu_waudios.windows_paths.directory_safe(path) { .Ok(()) } else { .Err(.Unsafe) }
+        _ => if sin_audios.windows_paths.directory_safe(path) { .Ok(()) } else { .Err(.Unsafe) }
     }
 }
 

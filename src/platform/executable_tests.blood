@@ -1,4 +1,4 @@
-namespace fu_waudios.executable
+namespace sin_audios.executable
 
 priv fn utf16_units(text: str) -> Vec<u16> {
     let units = std.utf16.utf8_to_utf16(text)

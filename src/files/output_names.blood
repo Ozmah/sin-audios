@@ -1,4 +1,4 @@
-namespace fu_waudios.output_names
+namespace sin_audios.output_names
 
 /// Planned output for one accepted audio file.
 pub struct PlanRow {
@@ -15,7 +15,7 @@ pub fn accepts(name: str) -> bool {
 
 /// Plans TXT file names for prefiltered regular audio file names without touching the filesystem.
 ///
-/// Inputs are safe single Windows file name components (see `fu_waudios.windows_paths.safe_component`)
+/// Inputs are safe single Windows file name components (see `sin_audios.windows_paths.safe_component`)
 /// whose last extension is one of `opus`, `ogg`, `oga`, `m4a`, `mp3`, `wav`, `flac`, `caf`, `aif`,
 /// `aiff`, `webm` or `mka`, matched ASCII case-insensitively. Non-audio names are ignored.
 ///
@@ -71,7 +71,7 @@ priv struct Candidate {
 }
 
 priv fn classify(name: str) -> Option<Candidate> {
-    if !fu_waudios.windows_paths.safe_component(name) {
+    if !sin_audios.windows_paths.safe_component(name) {
         return .None
     }
     let pair = std.text.rsplit_once(name, ".") catch {

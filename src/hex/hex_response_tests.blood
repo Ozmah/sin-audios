@@ -1,4 +1,4 @@
-namespace fu_waudios.hex_response
+namespace sin_audios.hex_response
 
 priv fn assert_transcript(exit_code: u32, stdout: [u8], expected: str) {
     match interpret(exit_code, stdout) {
@@ -7,7 +7,7 @@ priv fn assert_transcript(exit_code: u32, stdout: [u8], expected: str) {
     }
 }
 
-priv fn assert_error(exit_code: u32, stdout: [u8], expected: fu_waudios.transcription.TranscriptionError) {
+priv fn assert_error(exit_code: u32, stdout: [u8], expected: sin_audios.transcription.TranscriptionError) {
     match interpret(exit_code, stdout) {
         .Error(err) => assert err == expected
         _ => assert false

@@ -1,4 +1,4 @@
-namespace fu_waudios.staging
+namespace sin_audios.staging
 
 test "a staging name alone never authorizes publication or removal" {
     let id = std.sys.FileId { dev: 7, low: 42, high: 2 }

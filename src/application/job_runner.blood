@@ -1,4 +1,4 @@
-namespace fu_waudios.job
+namespace sin_audios.job
 
 /// Called only after the worker has freshly verified the engine, models and receipt.
 pub fn Job.setup_verified(mut job: Job) -> Result<(), Step> needs { std.sys.Fs } {
@@ -15,16 +15,16 @@ pub fn Job.setup_verified(mut job: Job) -> Result<(), Step> needs { std.sys.Fs }
 
 priv fn destination_missing(path: str) -> bool needs { std.sys.Fs } {
     let .Some(parent) = std.path.parent_view_in(.Windows, path) else { return false }
-    match fu_waudios.directories.inspect(parent) {
+    match sin_audios.directories.inspect(parent) {
         .Missing => true
-        .Ready => fu_waudios.txt_writer.inspect_target(path) is .Missing
+        .Ready => sin_audios.txt_writer.inspect_target(path) is .Missing
         .Unsafe => false
     }
 }
 
 /// Execute one row. Only the worker samples cancellation or touches the filesystem.
 pub fn Job.step(mut job: Job, stop: std.sync.Atomic<bool>) -> Step
-    needs { std.sys.Fs, fu_waudios.transcription.Transcriber } {
+    needs { std.sys.Fs, sin_audios.transcription.Transcriber } {
     loop (action: Action = begin(mut job, stop.load(.Acquire))) {
         match move action {
             .Inspect(attempt) => {
@@ -32,12 +32,12 @@ pub fn Job.step(mut job: Job, stop: std.sync.Atomic<bool>) -> Step
                 continue(inspected(mut job, attempt, regular, stop.load(.Acquire)))
             }
             .Transcribe(attempt) => {
-                let outcome = fu_waudios.transcription.Transcriber.transcribe(job.review.rows[attempt.index()].audio)
+                let outcome = sin_audios.transcription.Transcriber.transcribe(job.review.rows[attempt.index()].audio)
                 continue(transcribed(mut job, attempt, move outcome, stop.load(.Acquire)))
             }
             .Publish(attempt, transcript) => {
                 if stop.load(.Acquire) { return cancel_write(mut job, attempt) }
-                let result = fu_waudios.txt_writer.write(job.review.rows[attempt.index()].txt, transcript, .None)
+                let result = sin_audios.txt_writer.write(job.review.rows[attempt.index()].txt, transcript, .None)
                 return written(mut job, attempt, result)
             }
             .Done(step) => return step
@@ -47,7 +47,7 @@ pub fn Job.step(mut job: Job, stop: std.sync.Atomic<bool>) -> Step
 
 priv fn audio_is_regular(audio: str) -> bool needs { std.sys.Fs } {
     let .Some(parent) = std.path.parent_view_in(.Windows, audio) else { return false }
-    if !fu_waudios.windows_paths.directory_safe(parent) { return false }
+    if !sin_audios.windows_paths.directory_safe(parent) { return false }
     let .Ok(stat) = (try std.sys.Fs.lstat(audio)) else { return false }
     stat.kind is .File
 }

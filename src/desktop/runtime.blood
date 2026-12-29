@@ -1,4 +1,4 @@
-namespace fu_waudios.desktop
+namespace sin_audios.desktop
 
 /// Capture process environment on the owner thread. Workers receive immutable data.
 pub struct Launch {
@@ -8,7 +8,7 @@ pub struct Launch {
 }
 
 priv fn shell(s: State, mut sh: ui.app.Shell<u64, Msg>) {
-    sh.window(1, "fu-waudios", 720.0, 620.0)
+    sh.window(1, "sin-audios", 720.0, 620.0)
     if busy(s.phase) { sh.every("worker", std.time.millis(80), .Tick) }
 }
 
@@ -34,7 +34,7 @@ priv fn dispatch(
 
 /// The worker owns all paths, plans and transcripts except for the input folder.
 pub fn run(launch: Launch) -> u8 needs {
-    ui.WindowHost, std.tasks.Tasks, std.sys.Fs, std.sys.Process, fu_waudios.winhttp.WinHttp
+    ui.WindowHost, std.tasks.Tasks, std.sys.Fs, std.sys.Process, sin_audios.winhttp.WinHttp
 } {
     let requests = std.sync.Channel.new<Request>(1)
     let updates = std.sync.Channel.new<Update>(32)

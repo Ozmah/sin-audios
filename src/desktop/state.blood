@@ -1,8 +1,9 @@
-namespace fu_waudios.desktop
+namespace sin_audios.desktop
 
 @derive(Copy, Eq)
 pub enum Phase {
     Checking, EngineError, ModelError, NeedDownload, Downloading
+    DownloadError(sin_audios.model_download.Failure)
     Home, Scanning, InvalidFolder, Empty, Conflicts, Review
     Running, Stopping, Stopped, WriteError, CleanupPending, Finished
 }
@@ -21,12 +22,12 @@ pub struct State {
     pub unreadable: u64 = 0
     pub received: u64 = 0
     pub bytes: u64 = 0
-    priv pending: Option<fu_waudios.models.Model> = .None
+    priv pending: Option<sin_audios.models.Model> = .None
 }
 
 priv enum Request {
     Check
-    Download(fu_waudios.models.Model)
+    Download(sin_audios.models.Model)
     Scan(str)
     Start
     Resume
@@ -35,9 +36,9 @@ priv enum Request {
 @derive(Copy)
 priv enum Update {
     PhaseChanged(Phase)
-    Offer(fu_waudios.models.Model)
+    Offer(sin_audios.models.Model)
     Reviewed(u64)
-    Counts(fu_waudios.batch.Progress)
+    Counts(sin_audios.batch.Progress)
 }
 
 priv fn busy(phase: Phase) -> bool {
@@ -75,7 +76,7 @@ priv fn command(mut s: State, move msg: Msg) -> Option<Request> {
             return .Some(.Resume)
         }
         .Stop if s.phase == .Running || s.phase == .Downloading => s.phase = .Stopping
-        .Retry if s.phase == .EngineError || s.phase == .ModelError => {
+        .Retry if s.phase == .EngineError || s.phase == .ModelError || s.phase is .DownloadError(_) => {
             s.phase = .Checking
             return .Some(.Check)
         }

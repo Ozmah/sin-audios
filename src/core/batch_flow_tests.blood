@@ -1,16 +1,16 @@
-namespace fu_waudios.batch_flow
+namespace sin_audios.batch_flow
 
 test "simulated batch flow composes stable plan, JSON CRLF responses and publication" {
-    let rows = fu_waudios.output_names.plan(["meeting.ogg", "meeting.mp3"])
+    let rows = sin_audios.output_names.plan(["meeting.ogg", "meeting.mp3"])
     assert rows.len() == 2
     assert rows[0].audio == "meeting.mp3" && rows[0].txt == "meeting.txt"
     assert rows[1].audio == "meeting.ogg" && rows[1].txt == "meeting-ogg.txt"
 
-    let b = fu_waudios.batch.Batch.new(rows.len(), 1)
+    let b = sin_audios.batch.Batch.new(rows.len(), 1)
 
     let a0 = b.start()?
     assert a0.index() == 0
-    let no_speech = fu_waudios.hex_response.interpret(4, b"{\"version\":6,\"status\":\"error\",\"code\":\"no-speech\",\"message\":\"none\"}\r\n")
+    let no_speech = sin_audios.hex_response.interpret(4, b"{\"version\":6,\"status\":\"error\",\"code\":\"no-speech\",\"message\":\"none\"}\r\n")
     let accepted0 = b.apply_outcome(a0, move no_speech)?
     assert accepted0 is .NoSpeech
     assert b.state() is .Ready
@@ -19,7 +19,7 @@ test "simulated batch flow composes stable plan, JSON CRLF responses and publica
 
     let a1 = b.start()?
     assert a1.index() == 1
-    let damaged = fu_waudios.hex_response.interpret(0, b"{\"version\":6,\"status\":\"transcript\"\r\n")
+    let damaged = sin_audios.hex_response.interpret(0, b"{\"version\":6,\"status\":\"transcript\"\r\n")
     assert damaged is .Error(.InvalidResponse)
     let accepted1 = b.apply_outcome(a1, move damaged)?
     assert accepted1 is .Interrupted(.InvalidResponse)
@@ -32,7 +32,7 @@ test "simulated batch flow composes stable plan, JSON CRLF responses and publica
     let a2 = b.start()?
     assert a2.index() == 1
     let expected = " \tHola, señor 🌍\r\n  segunda línea \n"
-    let valid = fu_waudios.hex_response.interpret(0, b"{\"version\":6,\"status\":\"transcript\",\"text\":\" \\tHola, se\xc3\xb1or \xf0\x9f\x8c\x8d\\r\\n  segunda l\xc3\xadnea \\n\"}\r\n")
+    let valid = sin_audios.hex_response.interpret(0, b"{\"version\":6,\"status\":\"transcript\",\"text\":\" \\tHola, se\xc3\xb1or \xf0\x9f\x8c\x8d\\r\\n  segunda l\xc3\xadnea \\n\"}\r\n")
     let accepted2 = b.apply_outcome(a2, move valid)?
     match accepted2 {
         .Write(transcript) => assert transcript.text() == expected

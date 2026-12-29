@@ -1,4 +1,4 @@
-namespace fu_waudios.winhttp
+namespace sin_audios.winhttp
 
 /// Typed failure categories for one model download attempt.
 @derive(Copy, Eq)
@@ -6,6 +6,7 @@ pub enum TransferError {
     Cancelled
     Network
     InvalidResponse
+    RedirectRejected
     WriteFailed
 }
 
@@ -50,7 +51,7 @@ priv const WINHTTP_QUERY_LOCATION: u32 = 33
 /// Cookies, credentials, proxies and automatic redirects are disabled. Only HTTPS port 443 is used.
 /// All writes go through `Fs.write_all`; `sink` is neither consumed nor closed. The caller checks
 /// progress and owns publication of the atomic file.
-pub fn transfer(model: fu_waudios.models.Model, sink: std.os.Fd) -> Result<(), TransferError> needs { WinHttp, Progress, std.sys.Fs } {
+pub fn transfer(model: sin_audios.models.Model, sink: std.os.Fd) -> Result<(), TransferError> needs { WinHttp, Progress, std.sys.Fs } {
     let total = model.size()
     if !Progress.keep_going(0, total) {
         return .Err(.Cancelled)
@@ -59,7 +60,7 @@ pub fn transfer(model: fu_waudios.models.Model, sink: std.os.Fd) -> Result<(), T
         .Some(value) => value
         .None => return .Err(.InvalidResponse)
     }
-    let agent = std.sys.utf8_to_utf16_nul("fu-waudios")
+    let agent = std.sys.utf8_to_utf16_nul("sin-audios")
     let session = WinHttp.open(agent, WINHTTP_ACCESS_TYPE_NO_PROXY, 0, 0, 0)
     if session == 0 {
         return .Err(.Network)
@@ -72,13 +73,7 @@ pub fn transfer(model: fu_waudios.models.Model, sink: std.os.Fd) -> Result<(), T
         match perform_hop(session, current, total, sink) {
             .Ok(.Done) => return .Ok(()),
             .Ok(.Redirect(location)) => {
-                if !can_follow_redirect(redirects) {
-                    return .Err(.InvalidResponse)
-                }
-                let next = match resolve_location(current, location) {
-                    .Some(value) => value
-                    .None => return .Err(.InvalidResponse)
-                }
+                let next = follow_redirect(current, location, redirects)?
                 continue(redirects + 1, next)
             }
             .Err(error) => return .Err(error),
@@ -93,6 +88,9 @@ priv enum Host {
     CdnLfsHuggingFace
     CdnLfsHf
     CdnLfsUs1Hf
+    CdnLfsEu1Hf
+    CdnUsAws
+    CdnUsGcp
 }
 
 priv fn Host.text(host: Host) -> str {
@@ -102,6 +100,9 @@ priv fn Host.text(host: Host) -> str {
         .CdnLfsHuggingFace => "cdn-lfs.huggingface.co"
         .CdnLfsHf => "cdn-lfs.hf.co"
         .CdnLfsUs1Hf => "cdn-lfs-us-1.hf.co"
+        .CdnLfsEu1Hf => "cdn-lfs-eu-1.hf.co"
+        .CdnUsAws => "us.aws.cdn.hf.co"
+        .CdnUsGcp => "us.gcp.cdn.hf.co"
     }
 }
 
@@ -249,14 +250,15 @@ priv fn status_value(buffer: [u8; 4]) -> u32 {
 }
 
 priv fn parse_host(name: str) -> Option<Host> {
-    match name {
-        "huggingface.co" => .Some(.HuggingFace)
-        "cas-bridge.xethub.hf.co" => .Some(.CasBridge)
-        "cdn-lfs.huggingface.co" => .Some(.CdnLfsHuggingFace)
-        "cdn-lfs.hf.co" => .Some(.CdnLfsHf)
-        "cdn-lfs-us-1.hf.co" => .Some(.CdnLfsUs1Hf)
-        _ => .None,
+    // Exact Hub and file delivery hosts only. Never trust a whole DNS suffix.
+    let allowed: [Host; 8] = [
+        .HuggingFace, .CasBridge, .CdnLfsHuggingFace, .CdnLfsHf,
+        .CdnLfsUs1Hf, .CdnLfsEu1Hf, .CdnUsAws, .CdnUsGcp,
+    ]
+    for host in allowed {
+        if name == host.text() { return .Some(host) }
     }
+    .None
 }
 
 priv fn parse_initial_url(url: str) -> Option<ParsedUrl> {
@@ -295,6 +297,14 @@ priv fn parse_https_url(url: str) -> Option<ParsedUrl> {
         return .None
     }
     .Some(ParsedUrl { host, target: target.to_owned() })
+}
+
+priv fn follow_redirect(current: ParsedUrl, location: str, redirects: u64) -> Result<ParsedUrl, TransferError> {
+    if !can_follow_redirect(redirects) { return .Err(.RedirectRejected) }
+    match resolve_location(current, location) {
+        .Some(next) => .Ok(next)
+        .None => .Err(.RedirectRejected)
+    }
 }
 
 priv fn resolve_location(current: ParsedUrl, location: str) -> Option<ParsedUrl> {

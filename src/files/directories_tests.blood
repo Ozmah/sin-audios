@@ -1,4 +1,4 @@
-namespace fu_waudios.directories
+namespace sin_audios.directories
 
 test "only a real directory is ready" {
     let st = std.sys.Stat { kind: .Dir, len: 0, modified: std.time.Timestamp { ns: 0 }, inode: 1 }

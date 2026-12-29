@@ -1,4 +1,4 @@
-namespace fu_waudios.batch
+namespace sin_audios.batch
 
 priv fn assert_state(b: Batch, expected: State) {
     assert b.state() == expected
@@ -46,8 +46,8 @@ test "start issues monotonic attempts only from ready" {
 test "transcript waits for publication before counting and advancing" {
     let b = Batch.new(2, 3)
     let a = b.start()?
-    let t = fu_waudios.transcription.Transcript.new("hola")?
-    let outcome: fu_waudios.transcription.Outcome = .Transcript(t)
+    let t = sin_audios.transcription.Transcript.new("hola")?
+    let outcome: sin_audios.transcription.Outcome = .Transcript(t)
     let accepted = b.apply_outcome(a, move outcome)?
     assert_write(accepted, "hola")
     assert_state(b, .AwaitingPublication)
@@ -56,7 +56,7 @@ test "transcript waits for publication before counting and advancing" {
     assert b.stop() is .Err(.InvalidState)
     assert b.resume() is .Err(.InvalidState)
     assert b.models_revalidated(a) is .Err(.InvalidState)
-    let extra: fu_waudios.transcription.Outcome = .NoSpeech
+    let extra: sin_audios.transcription.Outcome = .NoSpeech
     assert b.apply_outcome(a, move extra) is .Err(.InvalidState)
     assert_state(b, .AwaitingPublication)
     assert_progress(b, 2, 0, 0, 0, 0)
@@ -68,12 +68,12 @@ test "transcript waits for publication before counting and advancing" {
     assert_progress(b, 2, 1, 1, 0, 0)
     let a2 = b.start()?
     assert a2.index() == 1 && a2.id() == 2
-    let old_text = fu_waudios.transcription.Transcript.new("viejo")?
-    let stale: fu_waudios.transcription.Outcome = .Transcript(old_text)
+    let old_text = sin_audios.transcription.Transcript.new("viejo")?
+    let stale: sin_audios.transcription.Outcome = .Transcript(old_text)
     assert b.apply_outcome(a, move stale) is .Err(.OutOfOrder)
     assert_state(b, .Transcribing)
     assert_progress(b, 2, 1, 1, 0, 0)
-    let ns: fu_waudios.transcription.Outcome = .NoSpeech
+    let ns: sin_audios.transcription.Outcome = .NoSpeech
     let accepted2 = b.apply_outcome(a2, move ns)?
     assert accepted2 is .NoSpeech
     assert_state(b, .Completed)
@@ -85,19 +85,19 @@ test "transcript waits for publication before counting and advancing" {
 test "attempts from an earlier batch generation are rejected" {
     let old = Batch.new(1, 41)
     let old_attempt = old.start()?
-    let old_text = fu_waudios.transcription.Transcript.new("anterior")?
-    let old_outcome: fu_waudios.transcription.Outcome = .Transcript(old_text)
+    let old_text = sin_audios.transcription.Transcript.new("anterior")?
+    let old_outcome: sin_audios.transcription.Outcome = .Transcript(old_text)
     let old_accepted = old.apply_outcome(old_attempt, move old_outcome)?
     assert old_accepted is .Write(_)
     let b = Batch.new(1, 42)
     let a = b.start()?
     assert a.generation() == 42 && a.index() == 0 && a.id() == 1
-    let stale_result: fu_waudios.transcription.Outcome = .NoSpeech
+    let stale_result: sin_audios.transcription.Outcome = .NoSpeech
     assert b.apply_outcome(old_attempt, move stale_result) is .Err(.StaleAttempt)
     assert_state(b, .Transcribing)
     assert_progress(b, 1, 0, 0, 0, 0)
-    let t = fu_waudios.transcription.Transcript.new("nuevo")?
-    let outcome: fu_waudios.transcription.Outcome = .Transcript(t)
+    let t = sin_audios.transcription.Transcript.new("nuevo")?
+    let outcome: sin_audios.transcription.Outcome = .Transcript(t)
     let accepted = b.apply_outcome(a, move outcome)?
     assert accepted is .Write(_)
     assert_state(b, .AwaitingPublication)
@@ -114,8 +114,8 @@ test "attempts from an earlier batch generation are rejected" {
 test "write failure blocks retry until destination revalidation" {
     let b = Batch.new(1, 4)
     let a1 = b.start()?
-    let t1 = fu_waudios.transcription.Transcript.new("uno")?
-    let o1: fu_waudios.transcription.Outcome = .Transcript(t1)
+    let t1 = sin_audios.transcription.Transcript.new("uno")?
+    let o1: sin_audios.transcription.Outcome = .Transcript(t1)
     assert_write(b.apply_outcome(a1, move o1)?, "uno")
     assert_state(b, .AwaitingPublication)
     assert_progress(b, 1, 0, 0, 0, 0)
@@ -133,8 +133,8 @@ test "write failure blocks retry until destination revalidation" {
     assert_progress(b, 1, 0, 0, 0, 0)
     let a2 = b.start()?
     assert a2.index() == 0 && a2.id() == 2
-    let t2 = fu_waudios.transcription.Transcript.new("dos")?
-    let o2: fu_waudios.transcription.Outcome = .Transcript(t2)
+    let t2 = sin_audios.transcription.Transcript.new("dos")?
+    let o2: sin_audios.transcription.Outcome = .Transcript(t2)
     assert_write(b.apply_outcome(a2, move o2)?, "dos")
     b.write_failed(a2)?
     assert_state(b, .WriteFailed)
@@ -145,8 +145,8 @@ test "write failure blocks retry until destination revalidation" {
     assert_state(b, .Ready)
     let a3 = b.start()?
     assert a3.index() == 0 && a3.id() == 3
-    let t3 = fu_waudios.transcription.Transcript.new("tres")?
-    let o3: fu_waudios.transcription.Outcome = .Transcript(t3)
+    let t3 = sin_audios.transcription.Transcript.new("tres")?
+    let o3: sin_audios.transcription.Outcome = .Transcript(t3)
     assert_write(b.apply_outcome(a3, move o3)?, "tres")
     b.published(a3)?
     assert_state(b, .Completed)
@@ -156,15 +156,15 @@ test "write failure blocks retry until destination revalidation" {
 test "cancel_publication stops pending publication without losing prior saves" {
     let b = Batch.new(2, 5)
     let a0 = b.start()?
-    let t0 = fu_waudios.transcription.Transcript.new("primero")?
-    let o0: fu_waudios.transcription.Outcome = .Transcript(t0)
+    let t0 = sin_audios.transcription.Transcript.new("primero")?
+    let o0: sin_audios.transcription.Outcome = .Transcript(t0)
     assert_write(b.apply_outcome(a0, move o0)?, "primero")
     b.published(a0)?
     assert_state(b, .Ready)
     assert_progress(b, 2, 1, 1, 0, 0)
     let a1 = b.start()?
-    let t1 = fu_waudios.transcription.Transcript.new("segundo")?
-    let o1: fu_waudios.transcription.Outcome = .Transcript(t1)
+    let t1 = sin_audios.transcription.Transcript.new("segundo")?
+    let o1: sin_audios.transcription.Outcome = .Transcript(t1)
     assert_write(b.apply_outcome(a1, move o1)?, "segundo")
     assert_state(b, .AwaitingPublication)
     assert_progress(b, 2, 1, 1, 0, 0)
@@ -182,8 +182,8 @@ test "cancel_publication stops pending publication without losing prior saves" {
     assert_state(b, .Ready)
     let a2 = b.start()?
     assert a2.index() == 1 && a2.id() == 3
-    let t2 = fu_waudios.transcription.Transcript.new("reintento")?
-    let o2: fu_waudios.transcription.Outcome = .Transcript(t2)
+    let t2 = sin_audios.transcription.Transcript.new("reintento")?
+    let o2: sin_audios.transcription.Outcome = .Transcript(t2)
     assert_write(b.apply_outcome(a2, move o2)?, "reintento")
     assert_state(b, .AwaitingPublication)
     assert b.cancel_publication(a1) is .Err(.StaleAttempt)
@@ -198,26 +198,26 @@ test "cancel_publication stops pending publication without losing prior saves" {
 test "no speech and unreadable audio count separately and advance" {
     let b = Batch.new(3, 6)
     let a0 = b.start()?
-    let o0: fu_waudios.transcription.Outcome = .NoSpeech
+    let o0: sin_audios.transcription.Outcome = .NoSpeech
     let accepted0 = b.apply_outcome(a0, move o0)?
     assert accepted0 is .NoSpeech
     assert_state(b, .Ready)
     assert_progress(b, 3, 1, 0, 1, 0)
     let a1 = b.start()?
     assert a1.index() == 1 && a1.id() == 2
-    let old: fu_waudios.transcription.Outcome = .NoSpeech
+    let old: sin_audios.transcription.Outcome = .NoSpeech
     assert b.apply_outcome(a0, move old) is .Err(.OutOfOrder)
     assert_state(b, .Transcribing)
     assert_progress(b, 3, 1, 0, 1, 0)
-    let o1: fu_waudios.transcription.Outcome = .Error(.UnreadableAudio)
+    let o1: sin_audios.transcription.Outcome = .Error(.UnreadableAudio)
     let accepted1 = b.apply_outcome(a1, move o1)?
     assert accepted1 is .UnreadableAudio
     assert_state(b, .Ready)
     assert_progress(b, 3, 2, 0, 1, 1)
     let a2 = b.start()?
     assert a2.index() == 2 && a2.id() == 3
-    let t = fu_waudios.transcription.Transcript.new("fin")?
-    let o2: fu_waudios.transcription.Outcome = .Transcript(t)
+    let t = sin_audios.transcription.Transcript.new("fin")?
+    let o2: sin_audios.transcription.Outcome = .Transcript(t)
     assert_write(b.apply_outcome(a2, move o2)?, "fin")
     assert_state(b, .AwaitingPublication)
     assert_progress(b, 3, 2, 0, 1, 1)
@@ -229,7 +229,7 @@ test "no speech and unreadable audio count separately and advance" {
 test "transcription errors interrupt without consuming until models are revalidated" {
     let b = Batch.new(1, 7)
     let a1 = b.start()?
-    let e1: fu_waudios.transcription.Outcome = .Error(.EngineFailure)
+    let e1: sin_audios.transcription.Outcome = .Error(.EngineFailure)
     let accepted1 = b.apply_outcome(a1, move e1)?
     assert accepted1 is .Interrupted(.EngineFailure)
     assert_state(b, .Interrupted)
@@ -237,7 +237,7 @@ test "transcription errors interrupt without consuming until models are revalida
     assert b.start() is .Err(.InvalidState)
     assert b.stop() is .Err(.InvalidState)
     assert b.resume() is .Err(.InvalidState)
-    let dup: fu_waudios.transcription.Outcome = .NoSpeech
+    let dup: sin_audios.transcription.Outcome = .NoSpeech
     assert b.apply_outcome(a1, move dup) is .Err(.InvalidState)
     assert_state(b, .Interrupted)
     b.models_revalidated(a1)?
@@ -245,7 +245,7 @@ test "transcription errors interrupt without consuming until models are revalida
     assert_progress(b, 1, 0, 0, 0, 0)
     let a2 = b.start()?
     assert a2.index() == 0 && a2.id() == 2
-    let e2: fu_waudios.transcription.Outcome = .Error(.InvalidResponse)
+    let e2: sin_audios.transcription.Outcome = .Error(.InvalidResponse)
     let accepted2 = b.apply_outcome(a2, move e2)?
     assert accepted2 is .Interrupted(.InvalidResponse)
     assert b.models_revalidated(a1) is .Err(.StaleAttempt)
@@ -254,13 +254,13 @@ test "transcription errors interrupt without consuming until models are revalida
     b.models_revalidated(a2)?
     let a3 = b.start()?
     assert a3.index() == 0 && a3.id() == 3
-    let e3: fu_waudios.transcription.Outcome = .Error(.ModelUnavailable)
+    let e3: sin_audios.transcription.Outcome = .Error(.ModelUnavailable)
     let accepted3 = b.apply_outcome(a3, move e3)?
     assert accepted3 is .Interrupted(.ModelUnavailable)
     b.models_revalidated(a3)?
     let a4 = b.start()?
     assert a4.id() == 4
-    let ns: fu_waudios.transcription.Outcome = .NoSpeech
+    let ns: sin_audios.transcription.Outcome = .NoSpeech
     let accepted4 = b.apply_outcome(a4, move ns)?
     assert accepted4 is .NoSpeech
     assert_state(b, .Completed)
@@ -270,13 +270,13 @@ test "transcription errors interrupt without consuming until models are revalida
 test "model revalidation is rejected for another record index" {
     let b = Batch.new(2, 8)
     let a0 = b.start()?
-    let ns: fu_waudios.transcription.Outcome = .NoSpeech
+    let ns: sin_audios.transcription.Outcome = .NoSpeech
     let accepted = b.apply_outcome(a0, move ns)?
     assert accepted is .NoSpeech
     assert_state(b, .Ready)
     let a1 = b.start()?
     assert a1.index() == 1 && a1.id() == 2
-    let err: fu_waudios.transcription.Outcome = .Error(.ModelUnavailable)
+    let err: sin_audios.transcription.Outcome = .Error(.ModelUnavailable)
     let interrupted = b.apply_outcome(a1, move err)?
     assert interrupted is .Interrupted(.ModelUnavailable)
     assert_state(b, .Interrupted)
@@ -287,8 +287,8 @@ test "model revalidation is rejected for another record index" {
     assert_state(b, .Ready)
     let a2 = b.start()?
     assert a2.index() == 1 && a2.id() == 3
-    let t = fu_waudios.transcription.Transcript.new("ok")?
-    let o: fu_waudios.transcription.Outcome = .Transcript(t)
+    let t = sin_audios.transcription.Transcript.new("ok")?
+    let o: sin_audios.transcription.Outcome = .Transcript(t)
     assert_write(b.apply_outcome(a2, move o)?, "ok")
     b.published(a2)?
     assert_state(b, .Completed)
@@ -298,25 +298,25 @@ test "model revalidation is rejected for another record index" {
 test "cancelled attempts and stopped batches preserve progress at the same index" {
     let b = Batch.new(2, 9)
     let a1 = b.start()?
-    let c1: fu_waudios.transcription.Outcome = .Cancelled
+    let c1: sin_audios.transcription.Outcome = .Cancelled
     let accepted1 = b.apply_outcome(a1, move c1)?
     assert accepted1 is .Cancelled
     assert_state(b, .Stopped)
     assert_progress(b, 2, 0, 0, 0, 0)
     assert b.start() is .Err(.InvalidState)
     assert b.stop() is .Err(.InvalidState)
-    let stale: fu_waudios.transcription.Outcome = .NoSpeech
+    let stale: sin_audios.transcription.Outcome = .NoSpeech
     assert b.apply_outcome(a1, move stale) is .Err(.InvalidState)
     assert_state(b, .Stopped)
     b.resume()?
     assert_state(b, .Ready)
     let a2 = b.start()?
     assert a2.index() == 0 && a2.id() == 2
-    let old: fu_waudios.transcription.Outcome = .NoSpeech
+    let old: sin_audios.transcription.Outcome = .NoSpeech
     assert b.apply_outcome(a1, move old) is .Err(.StaleAttempt)
     assert_state(b, .Transcribing)
     assert_progress(b, 2, 0, 0, 0, 0)
-    let ns: fu_waudios.transcription.Outcome = .NoSpeech
+    let ns: sin_audios.transcription.Outcome = .NoSpeech
     let accepted2 = b.apply_outcome(a2, move ns)?
     assert accepted2 is .NoSpeech
     assert_state(b, .Ready)
@@ -328,7 +328,7 @@ test "cancelled attempts and stopped batches preserve progress at the same index
     assert_state(b, .Ready)
     let a3 = b.start()?
     assert a3.index() == 1 && a3.id() == 3
-    let c2: fu_waudios.transcription.Outcome = .Cancelled
+    let c2: sin_audios.transcription.Outcome = .Cancelled
     let accepted3 = b.apply_outcome(a3, move c2)?
     assert accepted3 is .Cancelled
     assert_state(b, .Stopped)
@@ -336,7 +336,7 @@ test "cancelled attempts and stopped batches preserve progress at the same index
     b.resume()?
     let a4 = b.start()?
     assert a4.index() == 1 && a4.id() == 4
-    let bad: fu_waudios.transcription.Outcome = .Error(.UnreadableAudio)
+    let bad: sin_audios.transcription.Outcome = .Error(.UnreadableAudio)
     let accepted4 = b.apply_outcome(a4, move bad)?
     assert accepted4 is .UnreadableAudio
     assert_state(b, .Completed)
@@ -353,12 +353,12 @@ test "events in wrong phases are rejected without side effects" {
     assert b.models_revalidated(a0) is .Err(.InvalidState)
     assert_state(b, .Transcribing)
     assert_progress(b, 2, 0, 0, 0, 0)
-    let ns: fu_waudios.transcription.Outcome = .NoSpeech
+    let ns: sin_audios.transcription.Outcome = .NoSpeech
     let accepted = b.apply_outcome(a0, move ns)?
     assert accepted is .NoSpeech
     assert_state(b, .Ready)
     assert_progress(b, 2, 1, 0, 1, 0)
-    let late: fu_waudios.transcription.Outcome = .NoSpeech
+    let late: sin_audios.transcription.Outcome = .NoSpeech
     assert b.apply_outcome(a0, move late) is .Err(.InvalidState)
     assert b.published(a0) is .Err(.InvalidState)
     assert b.write_failed(a0) is .Err(.InvalidState)
@@ -368,7 +368,7 @@ test "events in wrong phases are rejected without side effects" {
     assert_state(b, .Ready)
     assert_progress(b, 2, 1, 0, 1, 0)
     let a1 = b.start()?
-    let unreadable: fu_waudios.transcription.Outcome = .Error(.UnreadableAudio)
+    let unreadable: sin_audios.transcription.Outcome = .Error(.UnreadableAudio)
     let accepted1 = b.apply_outcome(a1, move unreadable)?
     assert accepted1 is .UnreadableAudio
     assert_state(b, .Completed)

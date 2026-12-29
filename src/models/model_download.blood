@@ -1,4 +1,4 @@
-namespace fu_waudios.model_download
+namespace sin_audios.model_download
 
 /// Explicit UI authorization for one model download. Only `.Granted` permits any I/O.
 @derive(Copy, Eq)
@@ -17,6 +17,7 @@ pub enum Failure {
     UnsafeTarget
     Network
     InvalidResponse
+    RedirectRejected
     VerificationFailed
     WriteFailed
     PublishFailed
@@ -63,14 +64,14 @@ priv fn authorized(consent: Consent) -> bool {
 /// Derives `models/` beside a local absolute executable path and the pinned model filename.
 ///
 /// Accepts only safe drive-form executable paths; never accepts a URL or arbitrary destination.
-priv fn destination(exe_path: str, model: fu_waudios.models.Model) -> Option<Destination> {
-    let .Some(file) = fu_waudios.models.model_path(exe_path, model) else { return .None }
+priv fn destination(exe_path: str, model: sin_audios.models.Model) -> Option<Destination> {
+    let .Some(file) = sin_audios.models.model_path(exe_path, model) else { return .None }
     let .Ok(directory) = (try std.path.parent_in(.Windows, file)) else { return .None }
     .Some(Destination { directory, file })
 }
 
 /// Pure preflight classification of one inspected destination.
-priv fn classify_health(health: fu_waudios.models.Health) -> PreAction {
+priv fn classify_health(health: sin_audios.models.Health) -> PreAction {
     match health {
         .Valid => .LocalValid
         .Missing | .Damaged => .Download
@@ -79,12 +80,12 @@ priv fn classify_health(health: fu_waudios.models.Health) -> PreAction {
 }
 
 /// True only when a temporary file passed full pinned size and SHA-256 inspection.
-priv fn verified(health: fu_waudios.models.Health) -> bool {
+priv fn verified(health: sin_audios.models.Health) -> bool {
     health is .Valid
 }
 
 /// Pure publication policy after temporary verification and destination revalidation.
-priv fn decide_publish(directory_ok: bool, before: fu_waudios.models.Health, target: fu_waudios.models.Health) -> PublishAction {
+priv fn decide_publish(directory_ok: bool, before: sin_audios.models.Health, target: sin_audios.models.Health) -> PublishAction {
     if !directory_ok {
         return .Fail(.UnsafeDirectory)
     }
@@ -97,11 +98,12 @@ priv fn decide_publish(directory_ok: bool, before: fu_waudios.models.Health, tar
 }
 
 /// Maps a transfer failure, preserving cancellation as its own outcome.
-priv fn transfer_outcome(error: fu_waudios.winhttp.TransferError) -> Outcome {
+priv fn transfer_outcome(error: sin_audios.winhttp.TransferError) -> Outcome {
     match error {
         .Cancelled => .Cancelled
         .Network => .Failed(.Network)
         .InvalidResponse => .Failed(.InvalidResponse)
+        .RedirectRejected => .Failed(.RedirectRejected)
         .WriteFailed => .Failed(.WriteFailed)
     }
 }
@@ -117,8 +119,8 @@ priv fn transfer_outcome(error: fu_waudios.winhttp.TransferError) -> Outcome {
 pub fn ensure_model(
     consent: Consent,
     exe_path: str,
-    model: fu_waudios.models.Model,
-) -> Outcome needs { std.sys.Fs, fu_waudios.winhttp.WinHttp, fu_waudios.winhttp.Progress } {
+    model: sin_audios.models.Model,
+) -> Outcome needs { std.sys.Fs, sin_audios.winhttp.WinHttp, sin_audios.winhttp.Progress } {
     if !authorized(consent) {
         return .Failed(.NotAuthorized)
     }
@@ -126,38 +128,38 @@ pub fn ensure_model(
     let root = std.path.parent_in(.Windows, exe_path) catch {
         std.NotFound {} => return .Failed(.InvalidExecutable)
     }
-    if !fu_waudios.windows_paths.directory_safe(root) || !executable_is_file(exe_path) {
+    if !sin_audios.windows_paths.directory_safe(root) || !executable_is_file(exe_path) {
         return .Failed(.InvalidExecutable)
     }
-    if fu_waudios.directories.ensure_directory(dest.directory) is .Err(error) {
+    if sin_audios.directories.ensure_directory(dest.directory) is .Err(error) {
         return .Failed(match error {
             .Unsafe => .UnsafeDirectory
             .CreateFailed => .DirectoryFailed
         })
     }
-    let before = fu_waudios.models.inspect_file(model, dest.file)
+    let before = sin_audios.models.inspect_file(model, dest.file)
     match classify_health(before.health) {
         .LocalValid => return .LocalValid
         .Unsafe => return .Failed(.UnsafeTarget)
         .Download => {}
     }
     let total = model.size()
-    if !fu_waudios.winhttp.Progress.keep_going(0, total) {
+    if !sin_audios.winhttp.Progress.keep_going(0, total) {
         return .Cancelled
     }
     let file = std.sys.AtomicFile.create(dest.file, 384) catch {
         std.sys.IoError { .. } => return .Failed(.WriteFailed)
     }
     let (temp_path, fd) = std.sys.AtomicFile.into_parts(move file)
-    let temp = match fu_waudios.staging.capture(dest.directory, temp_path, fd) {
+    let temp = match sin_audios.staging.capture(dest.directory, temp_path, fd) {
         .Some(value) => value
         .None => {
             std.sys.Fs.close_quiet(move fd)
             return .Failed(.CleanupPending)
         }
     }
-    let transfer: Result<(), fu_waudios.winhttp.TransferError> = if temp.matches(0) {
-        fu_waudios.winhttp.transfer(model, fd)
+    let transfer: Result<(), sin_audios.winhttp.TransferError> = if temp.matches(0) {
+        sin_audios.winhttp.transfer(model, fd)
     } else {
         .Err(.WriteFailed)
     }
@@ -175,23 +177,23 @@ pub fn ensure_model(
 }
 
 priv fn verify_and_publish(
-    model: fu_waudios.models.Model, dest: Destination, temp: fu_waudios.staging.Temp,
-    before: fu_waudios.models.Inspection,
-) -> Outcome needs { std.sys.Fs, fu_waudios.winhttp.Progress } {
+    model: sin_audios.models.Model, dest: Destination, temp: sin_audios.staging.Temp,
+    before: sin_audios.models.Inspection,
+) -> Outcome needs { std.sys.Fs, sin_audios.winhttp.Progress } {
     let total = model.size()
-    if !fu_waudios.winhttp.Progress.keep_going(total, total) { return .Cancelled }
+    if !sin_audios.winhttp.Progress.keep_going(total, total) { return .Cancelled }
     let temp_text = temp.path().to_str() catch {
         std.Malformed { .. } => return .Failed(.VerificationFailed)
     }
     if !temp.matches(total) { return .Failed(.VerificationFailed) }
-    let verified_temp = fu_waudios.models.inspect_file(model, temp_text)
+    let verified_temp = sin_audios.models.inspect_file(model, temp_text)
     if !verified(verified_temp.health) {
         return .Failed(.VerificationFailed)
     }
-    let current = fu_waudios.models.inspect_file(model, dest.file)
-    if !fu_waudios.winhttp.Progress.keep_going(total, total) { return .Cancelled }
+    let current = sin_audios.models.inspect_file(model, dest.file)
+    if !sin_audios.winhttp.Progress.keep_going(total, total) { return .Cancelled }
     let target = std.path.OsPath.from_str(dest.file)
-    match decide_publish(fu_waudios.windows_paths.directory_safe(dest.directory), before.health, current.health) {
+    match decide_publish(sin_audios.windows_paths.directory_safe(dest.directory), before.health, current.health) {
         .KeepLocal => .LocalValid
         .Fail(error) => .Failed(error)
         .PublishMissing => {

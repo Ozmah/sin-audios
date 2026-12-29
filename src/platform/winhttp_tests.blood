@@ -1,4 +1,4 @@
-namespace fu_waudios.winhttp
+namespace sin_audios.winhttp
 
 test "status classification accepts only 200 and known redirects" {
     assert classify_status(200) == .Success
@@ -21,8 +21,8 @@ test "redirect hop cap allows five followed redirects" {
 }
 
 test "initial URL accepts only fixed huggingface model shape" {
-    assert parse_initial_url(fu_waudios.models.Model.Parakeet.url()) is .Some(_)
-    assert parse_initial_url(fu_waudios.models.Model.Silero.url()) is .Some(_)
+    assert parse_initial_url(sin_audios.models.Model.Parakeet.url()) is .Some(_)
+    assert parse_initial_url(sin_audios.models.Model.Silero.url()) is .Some(_)
     assert parse_initial_url("https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf/resolve/85ac09ea12fc4b1112fa76810059364bc6adc9de/parakeet-tdt-0.6b-v3-Q8_0.gguf") is .Some(_)
     assert parse_initial_url("https://huggingface.co/handy-computer/repo/resolve/rev/file.gguf?download=1") is .Some(_)
 
@@ -118,6 +118,32 @@ test "redirect locations allow only exact hosts or single-slash relative paths" 
     assert resolve_location(base, control) is .None
     let backslash = std.text.from_utf8_slice(b"/path\x5cfile")?
     assert resolve_location(base, backslash) is .None
+}
+
+test "Hub CDN redirects preserve signed targets without expanding the initial origin" {
+    let base = ParsedUrl { host: .HuggingFace, target: "/handy-computer/repo/resolve/rev/file.gguf" }
+    let target = "/xet-bridge-us/repo/file?response-content-disposition=a%2Fb&Signature=test%3D"
+    for host in ["us.aws.cdn.hf.co", "us.gcp.cdn.hf.co", "cdn-lfs-eu-1.hf.co"] {
+        let url = "https://$host$target"
+        match follow_redirect(base, url, 0) {
+            .Ok(next) => {
+                assert parse_host(host) == .Some(next.host)
+                assert next.target == target
+            }
+            .Err(_) => assert false
+        }
+        assert parse_initial_url("https://$host/handy-computer/repo/resolve/rev/file.gguf") is .None
+        assert follow_redirect(base, url, 5) is .Err(.RedirectRejected)
+    }
+    for bad in [
+        "https://us.aws.cdn.hf.co.evil.example/file",
+        "https://us.aws.cdn.hf.co@evil.example/file",
+        "https://unknown.cdn.hf.co/file",
+        "http://us.aws.cdn.hf.co/file",
+        "https://us.aws.cdn.hf.co:444/file",
+    ] {
+        assert follow_redirect(base, bad, 0) is .Err(.RedirectRejected)
+    }
 }
 
 test "download blocks stay under 64 KiB and reject truncation or excess" {

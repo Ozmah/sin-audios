@@ -1,4 +1,4 @@
-namespace fu_waudios.windows_paths
+namespace sin_audios.windows_paths
 
 /// True only for absolute Windows drive-form paths such as `C:\dir\file` or `C:\dir\`.
 ///

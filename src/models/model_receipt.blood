@@ -1,4 +1,4 @@
-namespace fu_waudios.models
+namespace sin_audios.models
 
 /// Bound for reading and validating the local Parakeet receipt sidecar.
 priv const RECEIPT_LIMIT: u64 = 4096
@@ -87,7 +87,7 @@ priv fn receipt_len_ok(len: u64) -> bool {
 
 /// A receipt sidecar must be a single-link regular file within the bounded size.
 priv fn receipt_shape(stat: std.sys.Stat) -> bool {
-    fu_waudios.integrity.regular_single_link(stat) && receipt_len_ok(stat.len)
+    sin_audios.integrity.regular_single_link(stat) && receipt_len_ok(stat.len)
 }
 
 /// Existing receipt snapshot or absence; unsafe shape or I/O error is a hard block.
@@ -105,14 +105,14 @@ priv fn read_receipt(path: str) -> Option<std.bytes.Bytes> needs { std.sys.Fs } 
 
 /// Reads a bounded receipt and proves the same named file before and after the read.
 priv fn read_stable_receipt(path: str, first: std.sys.Stat) -> Option<std.bytes.Bytes> needs { std.sys.Fs } {
-    if !fu_waudios.integrity.unchanged(first, path) { return .None }
+    if !sin_audios.integrity.unchanged(first, path) { return .None }
     let .Some(data) = read_receipt(path) else { return .None }
-    if data.len() != first.len || !fu_waudios.integrity.unchanged(first, path) { return .None }
+    if data.len() != first.len || !sin_audios.integrity.unchanged(first, path) { return .None }
     .Some(data)
 }
 
 priv fn models_intact(checked: Verified) -> bool needs { std.sys.Fs } {
-    fu_waudios.windows_paths.directory_safe(checked.directory) &&
+    sin_audios.windows_paths.directory_safe(checked.directory) &&
         checked.vad.unchanged(checked.silero) &&
         checked.acoustic.unchanged(checked.parakeet)
 }
@@ -126,7 +126,7 @@ priv fn publish_safe(checked: Verified, replace: bool) -> bool needs { std.sys.F
 }
 
 priv fn verify_published(checked: Verified) -> bool needs { std.sys.Fs } {
-    if checked.modified < 0 || !fu_waudios.windows_paths.directory_safe(checked.directory) {
+    if checked.modified < 0 || !sin_audios.windows_paths.directory_safe(checked.directory) {
         return false
     }
     let .Present(stamp) = observe_receipt(checked.receipt) else { return false }
@@ -134,7 +134,7 @@ priv fn verify_published(checked: Verified) -> bool needs { std.sys.Fs } {
     models_intact(checked) && matches_receipt(data.view_of(), checked.modified)
 }
 
-priv fn temp_verified(temp: fu_waudios.staging.Temp, len: u64, modified: i64) -> bool needs { std.sys.Fs } {
+priv fn temp_verified(temp: sin_audios.staging.Temp, len: u64, modified: i64) -> bool needs { std.sys.Fs } {
     let temp_text = temp.path().to_str() catch {
         std.Malformed { .. } => return false
     }
@@ -142,7 +142,7 @@ priv fn temp_verified(temp: fu_waudios.staging.Temp, len: u64, modified: i64) ->
     data.len() == len && temp.matches(len) && matches_receipt(data.view_of(), modified)
 }
 
-priv fn place_receipt(temp: fu_waudios.staging.Temp, receipt: str, replace: bool) -> bool needs { std.sys.Fs } {
+priv fn place_receipt(temp: sin_audios.staging.Temp, receipt: str, replace: bool) -> bool needs { std.sys.Fs } {
     let target = std.path.OsPath.from_str(receipt)
     if replace {
         (try std.sys.Fs.rename_os(temp.path(), target)) is .Ok(_)
@@ -158,7 +158,7 @@ priv fn publish_confirmed(published: bool, cleaned: bool, verified: bool) -> boo
 }
 
 priv fn publish_receipt(checked: Verified, replace: bool) -> bool needs { std.sys.Fs } {
-    if checked.modified < 0 || !fu_waudios.windows_paths.directory_safe(checked.directory) {
+    if checked.modified < 0 || !sin_audios.windows_paths.directory_safe(checked.directory) {
         return false
     }
     let .Some(encoded) = receipt_payload(checked.modified) else { return false }
@@ -168,7 +168,7 @@ priv fn publish_receipt(checked: Verified, replace: bool) -> bool needs { std.sy
         std.sys.IoError { .. } => return false
     }
     let (temp_path, fd) = std.sys.AtomicFile.into_parts(move file)
-    let .Some(temp) = fu_waudios.staging.capture(checked.directory, temp_path, fd) else {
+    let .Some(temp) = sin_audios.staging.capture(checked.directory, temp_path, fd) else {
         // No trusted identity: leave the orphan rather than unlink a file by name.
         std.sys.Fs.close_quiet(move fd)
         return false
@@ -188,7 +188,7 @@ priv fn publish_planned(checked: Verified) -> bool needs { std.sys.Fs } {
     match checked.plan {
         .Keep => {
             let .Some(stamp) = checked.receipt_stat else { return false }
-            models_intact(checked) && fu_waudios.integrity.unchanged(stamp, checked.receipt)
+            models_intact(checked) && sin_audios.integrity.unchanged(stamp, checked.receipt)
         }
         .Block => false,
         .Create => publish_receipt(checked, false),

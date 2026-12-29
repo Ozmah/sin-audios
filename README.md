@@ -1,37 +1,66 @@
-# fu-waudios
+# sin-audios
 
-## Development
+[Español](README.es.md) · **English**
 
-Use Blood 0.0.24 with the checked-in lockfile. `src/core/` owns transcription and batch
-state. `src/application/job.blood` decides which action comes next; `job_runner.blood`
-performs it. Filesystem, Hex, model, platform and desktop adapters live in their own
-directories under `src/`.
+> If you don’t have time to type, I don’t have time to listen.
 
-Unit tests sit beside their modules. Blood also selects transitive callers, so filter
-by the full namespace **including the trailing dot** and inspect the list first:
+**sin-audios** is an experimental Windows app born out of one too many WhatsApp
+voice notes. Save them to a folder, paste the folder path into the app, and
+skim the transcripts instead of sitting through every recording.
 
-```sh
-blood --frozen test fu_waudios.job -k 'fu_waudios.job.' --list
-blood --frozen test fu_waudios.job -k 'fu_waudios.job.' --engine vm
-```
+Download the models once and you can transcribe offline. Your audio stays on
+your computer, and the original files stay untouched.
 
-Keep `tests/integration/` out of VM runs. Host tests require separate authorization.
+## How it works
 
-### Blood 0.0.24 VM refusals
+The app scans one folder at a time, without searching subfolders. It saves each
+transcript as a plain text file in `Transcripciones` inside that folder.
+For example, the transcript for `C:\Audios\viernes.opus` goes in
+`C:\Audios\Transcripciones\viernes.txt`.
+If a transcript would overwrite an existing file, the app stops before starting the batch.
 
-The VM refused these tests with `host effects require native execution`. Keep them
-in the normal selection and recheck them on upgrade. They are not passing tests.
+The desktop app uses Blood 0.0.24 and its native UI toolkit. Hex 3.9.1 runs
+Silero VAD to detect speech and Parakeet TDT v3 to turn it into text. At startup,
+the app checks both models against their expected sizes and SHA-256 hashes.
 
-- `fu_waudios.engine`: `derives root and engine paths from the executable path`; `verified engine accessors return copies of launcher and root`.
-- `fu_waudios.model_download`: `destination places pinned models only under models beside the executable`; `unsafe executable path forms never derive a destination`.
-- `fu_waudios.models`: `paths stay in models beside the executable and reject unsafe forms`.
+The scanner recognizes `.opus`, `.ogg`, `.oga`, `.m4a`, `.mp3`, `.wav`, `.flac`,
+`.caf`, `.aif`, `.aiff`, `.webm`, and `.mka`.
 
-All five reference Windows path construction via `std.path.join_in`. Blood
-[issue #3015](https://github.com/anomalyco/blood/issues/3015) describes a possible
-cause, not a confirmed diagnosis.
+## Requirements
+
+- Windows 10 or 11, x64.
+- A writable local folder for the app and about 741 MB for the two models.
+- Internet access for the initial download or to replace missing or damaged models.
+
+## Installation
+
+The current test build requires the two Hex 3.9.1 binaries alongside the app.
+The single-file release is still in development. See the [development notes](docs/development.md)
+for the toolchain and test instructions.
+
+1. Put `sin-audios.exe` in a writable folder. Place the Windows binaries from
+   Hex 3.9.1 in `engine\3.9.1` as shown below.
+
+   ```text
+   sin-audios.exe
+   engine/
+     3.9.1/
+       hex.com
+       hex.exe
+   ```
+
+2. Open `sin-audios.exe`. Approve each model download when prompted. The app
+   saves both files in `models` next to the executable.
+3. Save your voice notes to a local folder. Paste its path into the app,
+   select **Scan**, review the file count, and select **Start**.
+
+More information: [sin-audios.ozmah.dev](https://sin-audios.ozmah.dev) (coming soon).
 
 ## Credits
 
-The color palette for **fu-waudios** comes from [Alex Cristache](https://x.com/AlexCristache)’s book *Mindful Palettes, Volume 5 (201–250)*.
+The color palette comes from [Alex Cristache](https://x.com/AlexCristache)’s
+*Mindful Palettes, Volume 5 (201–250)*.
 
-Thank you for your wonderful color palettes again!
+## License
+
+[MIT](LICENSE) covers the sin-audios source code. Hex and the models have their own licenses.

@@ -1,4 +1,4 @@
-namespace fu_waudios.models
+namespace sin_audios.models
 
 /// Pinned model file names installed beside the executable under `models/`.
 priv const PARAKEET_FILENAME: str = "parakeet-tdt-0.6b-v3-Q8_0.gguf"
@@ -148,7 +148,7 @@ priv struct Verified {
 
 priv fn scan(exe_path: str, report: HexReport) -> Result<Verified, Action> needs { std.sys.Fs } {
     let .Some(directory) = models_directory(exe_path) else { return .Err(.BlockedUnsafe) }
-    match fu_waudios.directories.inspect(directory) {
+    match sin_audios.directories.inspect(directory) {
         .Ready => {}
         .Missing => return .Err(decide(.Missing, .Missing, false, report)),
         .Unsafe => return .Err(.BlockedUnsafe),
@@ -174,7 +174,7 @@ priv fn scan(exe_path: str, report: HexReport) -> Result<Verified, Action> needs
         }
         .None => std.bytes.Bytes.new(),
     }
-    let unchanged = fu_waudios.windows_paths.directory_safe(directory) &&
+    let unchanged = sin_audios.windows_paths.directory_safe(directory) &&
         vad.unchanged(silero) && acoustic.unchanged(parakeet)
     if !unchanged { return .Err(.BlockedUnsafe) }
     let plan = receipt_plan(receipt_stat.is_some(), data.view_of(), modified)
@@ -209,12 +209,12 @@ pub fn prepare(exe_path: str, report: HexReport) -> Action needs { std.sys.Fs } 
 
 /// Pure `models/` directory beside the absolute executable path; never uses cwd.
 ///
-/// Requires a local drive-form executable file path such as `C:\\Apps\\fu_waudios.exe`.
+/// Requires a local drive-form executable file path such as `C:\\Apps\\sin-audios.exe`.
 pub fn models_directory(exe_path: str) -> Option<str> {
-    if !fu_waudios.integrity.file_path_shape(exe_path) { return .None }
+    if !sin_audios.integrity.file_path_shape(exe_path) { return .None }
     let .Some(parent_view) = std.path.parent_view_in(.Windows, exe_path) else { return .None }
     let parent = parent_view.to_owned()
-    if !fu_waudios.windows_paths.is_drive_path(parent) { return .None }
+    if !sin_audios.windows_paths.is_drive_path(parent) { return .None }
     .Some(std.path.join_in(.Windows, parent, "models"))
 }
 
@@ -233,7 +233,7 @@ pub struct Inspection {
 
 pub fn Inspection.unchanged(inspection: Inspection, path: str) -> bool needs { std.sys.Fs } {
     match inspection.stamp {
-        .Some(stamp) => fu_waudios.integrity.unchanged(stamp, path),
+        .Some(stamp) => sin_audios.integrity.unchanged(stamp, path),
         .None => false,
     }
 }
@@ -254,7 +254,7 @@ priv fn Inspection.modified_ns(inspection: Inspection) -> Option<i64> {
 /// `Valid`: regular file opened with `ReadNonBlockNoFollow` whose descriptor matches the lstat
 /// identity and pinned size, whose streamed incremental SHA-256 matches, and whose EOF is exact.
 pub fn inspect_file(model: Model, path: str) -> Inspection needs { std.sys.Fs } {
-    match fu_waudios.integrity.inspect(path, .Exact(model.size()), model.sha256()) {
+    match sin_audios.integrity.inspect(path, .Exact(model.size()), model.sha256()) {
         .Valid(stamp) => Inspection { health: .Valid, stamp: .Some(stamp) },
         .Damaged(stamp) => Inspection { health: .Damaged, stamp: .Some(stamp) },
         .Missing => Inspection { health: .Missing, stamp: .None },

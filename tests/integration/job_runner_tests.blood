@@ -1,19 +1,19 @@
-namespace fu_waudios.integration.job_runner
+namespace sin_audios.integration.job_runner
 
-priv layer Transcriber.PolicyStubForJobTests: fu_waudios.transcription.Transcriber {
-    fn transcribe(audio_path: str) -> fu_waudios.transcription.Outcome {
+priv layer Transcriber.PolicyStubForJobTests: sin_audios.transcription.Transcriber {
+    fn transcribe(audio_path: str) -> sin_audios.transcription.Outcome {
         .NoSpeech
     }
 }
 
-priv fn fixture(generation: u64) -> Option<fu_waudios.job.Job> {
-    let row = fu_waudios.audio_scan.Row {
+priv fn fixture(generation: u64) -> Option<sin_audios.job.Job> {
+    let row = sin_audios.audio_scan.Row {
         audio: "C:\\Audios\\a.mp3",
         txt: "C:\\Audios\\Transcripciones\\a.txt",
         target: .Missing,
     }
-    let review = fu_waudios.audio_scan.Review { rows: [row], existing_txt: 0 }
-    fu_waudios.job.Job.new(move review, generation)
+    let review = sin_audios.audio_scan.Review { rows: [row], existing_txt: 0 }
+    sin_audios.job.Job.new(move review, generation)
 }
 
 test "Job.step observes cancellation before work and preserves progress" {

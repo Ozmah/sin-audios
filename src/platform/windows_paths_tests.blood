@@ -1,4 +1,4 @@
-namespace fu_waudios.windows_paths
+namespace sin_audios.windows_paths
 
 priv fn assert_prefixes(path: str, expected: Vec<str>) {
     match directory_prefixes(path) {

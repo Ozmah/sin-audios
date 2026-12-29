@@ -1,4 +1,4 @@
-namespace fu_waudios.models
+namespace sin_audios.models
 
 priv fn assert_download(action: Action, next: Model, total: u64) {
     match action {
@@ -45,25 +45,25 @@ test "manifest pins exact lowercase SHA-256 digests" {
 }
 
 test "paths stay in models beside the executable and reject unsafe forms" {
-    match models_directory("C:\\Apps\\fu_waudios.exe") {
+    match models_directory("C:\\Apps\\sin-audios.exe") {
         .Some(directory) => assert directory == "C:\\Apps\\models"
         .None => assert false
     }
-    assert_model_path("C:\\Apps\\fu_waudios.exe", .Parakeet, "C:\\Apps\\models\\parakeet-tdt-0.6b-v3-Q8_0.gguf")
-    assert_model_path("C:\\Apps\\fu_waudios.exe", .Silero, "C:\\Apps\\models\\silero-vad-v6.2-F32.gguf")
-    assert_model_path("D:\\Portable\\fu_waudios.exe", .Parakeet, "D:\\Portable\\models\\parakeet-tdt-0.6b-v3-Q8_0.gguf")
-    assert_model_path("C:\\fu_waudios.exe", .Silero, "C:\\models\\silero-vad-v6.2-F32.gguf")
-    assert models_directory("fu_waudios.exe").is_none()
-    assert models_directory(".\\fu_waudios.exe").is_none()
-    assert models_directory("\\Apps\\fu_waudios.exe").is_none()
-    assert models_directory("C:fu_waudios.exe").is_none()
-    assert models_directory("C:\\Apps\\..\\fu_waudios.exe").is_none()
-    assert models_directory("\\\\server\\share\\fu_waudios.exe").is_none()
-    assert models_directory("\\\\?\\C:\\Apps\\fu_waudios.exe").is_none()
+    assert_model_path("C:\\Apps\\sin-audios.exe", .Parakeet, "C:\\Apps\\models\\parakeet-tdt-0.6b-v3-Q8_0.gguf")
+    assert_model_path("C:\\Apps\\sin-audios.exe", .Silero, "C:\\Apps\\models\\silero-vad-v6.2-F32.gguf")
+    assert_model_path("D:\\Portable\\sin-audios.exe", .Parakeet, "D:\\Portable\\models\\parakeet-tdt-0.6b-v3-Q8_0.gguf")
+    assert_model_path("C:\\sin-audios.exe", .Silero, "C:\\models\\silero-vad-v6.2-F32.gguf")
+    assert models_directory("sin-audios.exe").is_none()
+    assert models_directory(".\\sin-audios.exe").is_none()
+    assert models_directory("\\Apps\\sin-audios.exe").is_none()
+    assert models_directory("C:sin-audios.exe").is_none()
+    assert models_directory("C:\\Apps\\..\\sin-audios.exe").is_none()
+    assert models_directory("\\\\server\\share\\sin-audios.exe").is_none()
+    assert models_directory("\\\\?\\C:\\Apps\\sin-audios.exe").is_none()
     assert models_directory("C:\\Apps\\").is_none()
     assert models_directory("C:\\").is_none()
     assert models_directory("").is_none()
-    assert model_path("fu_waudios.exe", .Parakeet).is_none()
+    assert model_path("sin-audios.exe", .Parakeet).is_none()
 }
 
 test "pending download selects next model and exact total bytes" {

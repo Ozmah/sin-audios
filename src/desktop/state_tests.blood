@@ -1,4 +1,4 @@
-namespace fu_waudios.desktop
+namespace sin_audios.desktop
 
 test "startup blocks folder work and download until an explicit offer" {
     let s = State {}
@@ -25,6 +25,21 @@ test "consent applies to one pinned model and cannot be replayed" {
     assert command(mut s, .Start) is .None
     apply(mut s, .PhaseChanged(.ModelError))
     assert command(mut s, .Retry) is .Some(.Check)
+    assert command(mut s, .Download) is .None
+}
+
+test "a rejected redirect explains the failure and retry only rechecks local state" {
+    let s = State {}
+    apply(mut s, .Offer(.Parakeet))
+    assert command(mut s, .Download) is .Some(.Download(.Parakeet))
+    apply(mut s, .PhaseChanged(.DownloadError(.RedirectRejected)))
+    assert s.phase is .DownloadError(.RedirectRejected)
+    assert download_notice(true, .RedirectRejected).contains("redirección")
+    assert download_notice(false, .RedirectRejected).contains("redirect")
+    assert command(mut s, .Download) is .None
+    assert command(mut s, .Start) is .None
+    assert command(mut s, .Retry) is .Some(.Check)
+    assert s.phase == .Checking
     assert command(mut s, .Download) is .None
 }
 
@@ -56,7 +71,7 @@ test "review freezes the folder and stop waits for a worker acknowledgement" {
     assert command(mut s, .Start) is .None
     let _ = command(mut s, .Stop)
     assert command(mut s, .Resume) is .None
-    apply(mut s, .Counts(fu_waudios.batch.Progress { total: 4, index: 3, saved: 1, no_speech: 1, unreadable: 1 }))
+    apply(mut s, .Counts(sin_audios.batch.Progress { total: 4, index: 3, saved: 1, no_speech: 1, unreadable: 1 }))
     assert s.phase == .Stopping
     apply(mut s, .PhaseChanged(.Stopped))
     assert command(mut s, .Resume) is .Some(.Resume)
@@ -95,7 +110,7 @@ test "write retry keeps counts and cleanup never repeats the last committed row"
     assert s.saved == 1 && s.phase == .Running
     apply(mut s, .PhaseChanged(.CleanupPending))
     assert command(mut s, .Resume) is .Some(.Resume)
-    apply(mut s, .Counts(fu_waudios.batch.Progress { total: 3, index: 3, saved: 2, no_speech: 1, unreadable: 0 }))
+    apply(mut s, .Counts(sin_audios.batch.Progress { total: 3, index: 3, saved: 2, no_speech: 1, unreadable: 0 }))
     apply(mut s, .PhaseChanged(.CleanupPending))
     assert command(mut s, .Resume) is .None
     let _ = command(mut s, .Back)

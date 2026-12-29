@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Operational guide for subagents implementing and testing fu-waudios.
+Operational guide for subagents implementing and testing sin-audios.
 
 ## Toolchain
 - Implement and test only with installed Blood 0.0.24; do not use dev as reference for that version.
@@ -15,8 +15,8 @@ Operational guide for subagents implementing and testing fu-waudios.
 - With `package.lock`, preserve it and use only verified frozen commands, using real entry values:
   - `blood --frozen check`
   - `blood --frozen lint --dead --entry <real-entry>`
-  - `blood --frozen test fu_waudios.job -k 'fu_waudios.job.' --list`
-  - `blood --frozen test fu_waudios.job -k 'fu_waudios.job.' --engine vm`
+  - `blood --frozen test sin_audios.job -k 'sin_audios.job.' --list`
+  - `blood --frozen test sin_audios.job -k 'sin_audios.job.' --engine vm`
   - `blood --frozen build <real-entry> -o <absolute-windows-path>`
 - Never invent the package name or entry point.
 - On security alerts or blocks, permission denials, or launch errors (EIO), stop and report without retries, privilege elevation, or disabling protections.
@@ -30,7 +30,7 @@ Operational guide for subagents implementing and testing fu-waudios.
 
 ## Product constraints
 - Core audio processing is independent of UI, folders, and TXT files.
-- Ship one portable executable containing the Hex 3.9.1 engine and CLI launcher, not the models.
+- Ship one portable `sin-audios.exe` containing the Hex 3.9.1 engine and CLI launcher, not the models.
 - Invoke Hex by absolute path with separate arguments and no shell.
 - At every startup, check Parakeet v3 and Silero VAD in `models/` beside the executable, not cwd.
 - Notify before downloading only missing/damaged models; verify pinned size and SHA-256; allow retry; block transcription until ready.

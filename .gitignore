@@ -6,4 +6,5 @@
 *.exp
 *.o
 *.obj
-/fu_waudios
+/sin_audios
+/sin-audios

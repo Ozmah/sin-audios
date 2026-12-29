@@ -1,4 +1,4 @@
-namespace fu_waudios.executable
+namespace sin_audios.executable
 
 /// Minimal kernel32 surface needed to locate the running executable.
 @target(os: "windows")
@@ -52,7 +52,7 @@ priv fn decode_module_path(units: [u16], n: u32, capacity: u32) -> Option<str> {
 
 /// Accepts local absolute drive-file paths, rejecting drive roots and trailing separators.
 priv fn is_executable_path(path: str) -> bool {
-    if !fu_waudios.windows_paths.is_drive_path(path) {
+    if !sin_audios.windows_paths.is_drive_path(path) {
         return false
     }
     let n = path.len()

@@ -1,7 +1,7 @@
-namespace fu_waudios.desktop
+namespace sin_audios.desktop
 
 /// Byte progress is sampled by the UI, not queued once per network packet.
-priv layer Progress.Download(stop: view std.sync.Atomic<bool>, bytes: view std.sync.Atomic<u64>): fu_waudios.winhttp.Progress {
+priv layer Progress.Download(stop: view std.sync.Atomic<bool>, bytes: view std.sync.Atomic<u64>): sin_audios.winhttp.Progress {
     fn keep_going(received: u64, total: u64) -> bool {
         progress(stop, bytes, received, total)
     }
@@ -12,7 +12,7 @@ priv fn progress(stop: std.sync.Atomic<bool>, bytes: std.sync.Atomic<u64>, recei
     received <= total && !stop.load(.Acquire)
 }
 
-priv fn model_update(action: fu_waudios.models.Action) -> Update {
+priv fn model_update(action: sin_audios.models.Action) -> Update {
     match action {
         .Ready => .PhaseChanged(.Home)
         .Download { next, .. } => .Offer(next)
@@ -21,55 +21,55 @@ priv fn model_update(action: fu_waudios.models.Action) -> Update {
     }
 }
 
-priv fn engine_report(engine: fu_waudios.engine.Engine) -> fu_waudios.models.HexReport needs { std.sys.Fs } {
-    fu_waudios.models.HexReport {
+priv fn engine_report(engine: sin_audios.engine.Engine) -> sin_audios.models.HexReport needs { std.sys.Fs } {
+    sin_audios.models.HexReport {
         installed: true,
         verified: engine.intact(),
-        correct_path: fu_waudios.windows_paths.is_drive_path(engine.launcher()),
+        correct_path: sin_audios.windows_paths.is_drive_path(engine.launcher()),
     }
 }
 
 priv fn setup(exe: str) -> Update needs { std.sys.Fs } {
-    let .Some(engine) = fu_waudios.engine.inspect(exe) else { return .PhaseChanged(.EngineError) }
-    model_update(fu_waudios.models.prepare(exe, engine_report(engine)))
+    let .Some(engine) = sin_audios.engine.inspect(exe) else { return .PhaseChanged(.EngineError) }
+    model_update(sin_audios.models.prepare(exe, engine_report(engine)))
 }
 
-priv fn download(exe: str, model: fu_waudios.models.Model) -> Update
-    needs { std.sys.Fs, fu_waudios.winhttp.WinHttp, fu_waudios.winhttp.Progress } {
+priv fn download(exe: str, model: sin_audios.models.Model) -> Update
+    needs { std.sys.Fs, sin_audios.winhttp.WinHttp, sin_audios.winhttp.Progress } {
     // Recheck what is missing. Never extend one click to a different artifact.
     let offer = setup(exe)
     let .Offer(next) = offer else { return offer }
     if next != model { return offer }
-    match fu_waudios.model_download.ensure_model(.Granted, exe, model) {
+    match sin_audios.model_download.ensure_model(.Granted, exe, model) {
         .LocalValid | .Downloaded => setup(exe)
         .Cancelled => offer
-        .Failed(_) => .PhaseChanged(.ModelError)
+        .Failed(reason) => .PhaseChanged(.DownloadError(reason))
     }
 }
 
 priv fn run_batch(
-    launch: Launch, mut job: fu_waudios.job.Job, stop: std.sync.Atomic<bool>, updates: std.sync.Channel<Update>,
+    launch: Launch, mut job: sin_audios.job.Job, stop: std.sync.Atomic<bool>, updates: std.sync.Channel<Update>,
 ) -> Update needs { std.sys.Fs, std.sys.Process } {
-    let .Some(engine) = fu_waudios.engine.inspect(launch.exe) else { return .PhaseChanged(.EngineError) }
+    let .Some(engine) = sin_audios.engine.inspect(launch.exe) else { return .PhaseChanged(.EngineError) }
     // Starting or resuming a batch may verify local setup, never repair it.
     let report = engine_report(engine)
-    if !fu_waudios.models.hex_ready(report) { return .PhaseChanged(.EngineError) }
-    let readiness = model_update(fu_waudios.models.assess(launch.exe, report))
+    if !sin_audios.models.hex_ready(report) { return .PhaseChanged(.EngineError) }
+    let readiness = model_update(sin_audios.models.assess(launch.exe, report))
     if !(readiness is .PhaseChanged(.Home)) { return readiness }
-    if !fu_waudios.windows_paths.directory_safe(launch.system) || !fu_waudios.windows_paths.directory_safe(launch.temp) {
+    if !sin_audios.windows_paths.directory_safe(launch.system) || !sin_audios.windows_paths.directory_safe(launch.temp) {
         return .PhaseChanged(.EngineError)
     }
     if job.setup_verified() is .Err(error) {
         return if error == .WriteError { .PhaseChanged(.WriteError) } else { .PhaseChanged(.EngineError) }
     }
-    let config = fu_waudios.hex_process.Config {
+    let config = sin_audios.hex_process.Config {
         hex_path: engine.launcher(),
         root: engine.root(),
         system_root: launch.system.clone(),
         temp_dir: launch.temp.clone(),
         timeout_ns: 1_800_000_000_000,
     }
-    provide { fu_waudios.hex_process.Transcriber.Hex(engine, move config) } {
+    provide { sin_audios.hex_process.Transcriber.Hex(engine, move config) } {
         loop {
             let step = job.step(stop)
             if updates.send(.Counts(job.progress())) is .Err(_) { return .PhaseChanged(.Stopped) }
@@ -85,20 +85,20 @@ priv fn run_batch(
     }
 }
 
-priv fn review_folder(folder: str, generation: u64, mut pending: Option<fu_waudios.job.Job>) -> Update needs { std.sys.Fs } {
+priv fn review_folder(folder: str, generation: u64, mut pending: Option<sin_audios.job.Job>) -> Update needs { std.sys.Fs } {
     pending = .None
-    let .Ok(review) = fu_waudios.audio_scan.scan(folder) else { return .PhaseChanged(.InvalidFolder) }
+    let .Ok(review) = sin_audios.audio_scan.scan(folder) else { return .PhaseChanged(.InvalidFolder) }
     let total = review.rows.len()
     if total == 0 { return .Reviewed(0) }
     if review.existing_txt != 0 { return .PhaseChanged(.Conflicts) }
-    pending = fu_waudios.job.Job.new(move review, generation)
+    pending = sin_audios.job.Job.new(move review, generation)
     if pending.is_none() { return .PhaseChanged(.InvalidFolder) }
     .Reviewed(total)
 }
 
 /// Keep the reviewed rows across interruptions, including failed setup before the first row.
 priv fn run_pending(
-    launch: Launch, mut pending: Option<fu_waudios.job.Job>, stop: std.sync.Atomic<bool>, updates: std.sync.Channel<Update>,
+    launch: Launch, mut pending: Option<sin_audios.job.Job>, stop: std.sync.Atomic<bool>, updates: std.sync.Channel<Update>,
 ) -> Update needs { std.sys.Fs, std.sys.Process } {
     let .Some(job) = std.mem.replace(mut pending, .None) else { return .PhaseChanged(.InvalidFolder) }
     let result = run_batch(launch, mut job, stop, updates)
@@ -110,8 +110,8 @@ priv fn run_pending(
 priv fn work(
     launch: Launch, requests: std.sync.Channel<Request>, updates: std.sync.Channel<Update>,
     stop: std.sync.Atomic<bool>, received: std.sync.Atomic<u64>,
-) needs { std.sys.Fs, std.sys.Process, fu_waudios.winhttp.WinHttp } {
-    let pending: Option<fu_waudios.job.Job> = .None
+) needs { std.sys.Fs, std.sys.Process, sin_audios.winhttp.WinHttp } {
+    let pending: Option<sin_audios.job.Job> = .None
     let generation: u64 = 0
     loop {
         let request = requests.recv() catch { std.sync.ChannelClosed {} => return }

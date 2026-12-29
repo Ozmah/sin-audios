@@ -1,4 +1,4 @@
-namespace fu_waudios.transcription
+namespace sin_audios.transcription
 
 /// Typed failure categories for one transcription attempt.
 @derive(Copy, Eq)
