@@ -78,13 +78,6 @@ priv fn move_new(source: str, target: str) -> bool needs { Bundle } {
     Bundle.move_file(from, to, 0) != 0
 }
 
-/// A rename can update the change time, but must preserve identity and content metadata.
-priv fn same_backup(old: std.sys.Stat, saved: std.sys.Stat) -> bool {
-    sin_audios.integrity.regular_single_link(old) && sin_audios.integrity.regular_single_link(saved) &&
-        old.dev == saved.dev && old.inode == saved.inode && old.inode_hi == saved.inode_hi &&
-        old.len == saved.len && old.modified.ns == saved.modified.ns
-}
-
 /// Preserve a damaged file rather than overwriting a possibly unrelated entry.
 /// If publication is interrupted, the next startup can fill the missing slot.
 priv fn publish_asset(
@@ -98,7 +91,7 @@ priv fn publish_asset(
         let backup = "${source}.damaged"
         if !sin_audios.integrity.unchanged(old, target) || !move_new(target, backup) { return false }
         let .Ok(saved) = (try std.sys.Fs.lstat(backup)) else { return false }
-        if !same_backup(old, saved) { return false }
+        if !same_file_version(old, saved) { return false }
     }
     temp.matches(asset.size) && sin_audios.integrity.unchanged(stamp, source) && move_new(source, target)
 }

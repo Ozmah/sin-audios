@@ -1,5 +1,61 @@
 namespace sin_audios.engine
 
+priv fn launch_stamp(changed: i64) -> std.sys.Stat {
+    std.sys.Stat {
+        kind: .File, len: 358_328, modified: std.time.Timestamp { ns: 10 },
+        changed: std.time.Timestamp { ns: changed }, dev: 7, inode: 42, nlink: 1,
+    }
+}
+
+test "first launch ChangeTime requires a pinned rehash and the next launch uses the refreshed stamp" {
+    let extracted = launch_stamp(11)
+    let launched = launch_stamp(20)
+    assert !sin_audios.integrity.same_snapshot(extracted, launched)
+    assert post_run_check(extracted, launched) is .Rehash
+    assert verified_against(launched, .Valid(launched))
+    assert post_run_check(launched, launched) is .Unchanged
+    assert post_run_check(launched, extracted) is .Reject
+}
+
+test "post launch rehash rejects bad bytes missing files and races during verification" {
+    let observed = launch_stamp(20)
+    assert !verified_against(observed, .Damaged(observed))
+    assert !verified_against(observed, .Missing)
+    assert !verified_against(observed, .Unsafe)
+    assert !verified_against(observed, .Valid(launch_stamp(21)))
+    let replacement = observed
+    replacement.inode += 1
+    assert !verified_against(observed, .Valid(replacement))
+}
+
+test "a new ChangeTime never excuses a replacement write or unsafe file" {
+    let before = launch_stamp(11)
+    let current = launch_stamp(20)
+    current.dev += 1
+    assert post_run_check(before, current) is .Reject
+    current = launch_stamp(20)
+    current.inode += 1
+    assert post_run_check(before, current) is .Reject
+    current = launch_stamp(20)
+    current.inode_hi += 1
+    assert post_run_check(before, current) is .Reject
+    current = launch_stamp(20)
+    current.len += 1
+    assert post_run_check(before, current) is .Reject
+    current = launch_stamp(20)
+    current.modified = std.time.Timestamp { ns: 12 }
+    assert post_run_check(before, current) is .Reject
+    current = launch_stamp(20)
+    current.mode = 1
+    assert post_run_check(before, current) is .Reject
+    current = launch_stamp(20)
+    current.nlink = 2
+    assert post_run_check(before, current) is .Reject
+    current = launch_stamp(20)
+    current.kind = .Symlink
+    assert post_run_check(before, current) is .Reject
+}
+
 test "pins Hex 3.9.1 digests names and size limits" {
     assert ENGINE_DIR_NAME == "engine"
     assert VERSION_DIR_NAME == "3.9.1"

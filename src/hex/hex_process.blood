@@ -100,23 +100,23 @@ priv fn classify_output(
 /// drive path form and components; it cannot distinguish mapped network drives or reparse
 /// points, so bootstrap must verify locality and non-reparse paths. Paths are still revalidated
 /// by `build_command` before every spawn.
-pub layer Transcriber.Hex(engine: view sin_audios.engine.Engine, move config: Config):
+pub layer Transcriber.Hex(move verified: std.sync.Mutex<sin_audios.engine.Engine>, move config: Config):
     sin_audios.transcription.Transcriber needs { std.sys.Fs, std.sys.Process } {
     fn transcribe(audio_path: str) -> sin_audios.transcription.Outcome {
-        if config.hex_path != engine.launcher() || config.root != engine.root() {
-            return .Error(.EngineFailure)
-        }
         let command = match build_command(config, audio_path) {
             .Ok(command) => command
             .Err(.InvalidAudioPath) => return .Error(.UnreadableAudio)
             .Err(_) => return .Error(.EngineFailure)
         }
-        if !engine.intact() { return .Error(.EngineFailure) }
+        let ready = verified.with { engine =>
+            config.hex_path == engine.launcher() && config.root == engine.root() && engine.intact()
+        }
+        if !ready { return .Error(.EngineFailure) }
         let output = std.sys.run_bytes(command, OUTPUT_LIMIT) catch {
             std.sys.IoError { .. } => return .Error(.EngineFailure)
         }
-        // Never accept a child result after an observed change to the verified pair.
-        if !engine.intact() { return .Error(.EngineFailure) }
+        let confirmed = verified.with { mut engine => engine.confirm_after_run() }
+        if !confirmed { return .Error(.EngineFailure) }
         let spawn_failed = output.spawn.is_some()
         classify_output(
             output.status,

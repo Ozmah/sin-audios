@@ -46,13 +46,13 @@ test "quarantine must retain the original single link file identity" {
     let old = std.sys.Stat { kind: .File, len: 12, modified: std.time.Timestamp { ns: 10 }, inode: 1, dev: 2, nlink: 1 }
     let saved = old
     saved.changed = std.time.Timestamp { ns: 11 }
-    assert same_backup(old, saved)
+    assert same_file_version(old, saved)
     saved.nlink = 2
-    assert !same_backup(old, saved)
+    assert !same_file_version(old, saved)
     saved.nlink = 1
     saved.inode_hi = 1
-    assert !same_backup(old, saved)
+    assert !same_file_version(old, saved)
     saved.inode_hi = 0
     saved.kind = .Symlink
-    assert !same_backup(old, saved)
+    assert !same_file_version(old, saved)
 }

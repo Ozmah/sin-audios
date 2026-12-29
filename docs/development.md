@@ -66,6 +66,26 @@ Damaged files move aside before publication; interruption can leave a backup
 and an empty slot. Unsafe paths, links and `current-version` block setup.
 Directory checks are snapshots, not locks: use a private, writable directory.
 
+## First-launch regression on Windows
+
+Test a fresh extraction, not just a new audio folder. On first execution Windows
+can advance `ChangeTime` on both `hex.com` and `hex.exe` without changing their
+file IDs, lengths, write times or bytes. A successful Hex response used to be
+discarded by the post-run snapshot check. Deleting TXT files does not reset this.
+
+For a local diagnosis without linking the app, use a private temporary copy of
+the pinned engine and models, including the receipt and original model write
+time. Verify all four hashes and run the Windows launcher twice with synthetic
+speech and the exact arguments and environment in `src/hex/hex_process.blood`.
+Compare exit status, response validity, file IDs, timestamps and hashes. Never
+print the response or use personal audio. This isolates Hex, not the GUI.
+
+With a packaged build, put two synthetic speech files in a separate empty input
+folder. Start once after model preparation. Both TXT files must be saved without
+retrying. Only a post-run `ChangeTime` advance permits a fresh pinned SHA-256
+check. The pre-launch check stays strict, and both verified stamps are refreshed
+together before the next row.
+
 ## Blood 0.0.26 VM refusals
 
 The same five tests as in 0.0.24 returned `host effects require native execution`. Keep them

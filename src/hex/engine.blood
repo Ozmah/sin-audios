@@ -45,6 +45,60 @@ pub fn Engine.intact(engine: Engine) -> bool needs { std.sys.Fs } {
         sin_audios.integrity.unchanged(engine.binary_stamp, engine_path(directory, BINARY_NAME))
 }
 
+/// A rename or first launch can advance Windows ChangeTime without a write.
+/// Matching these fields alone is never proof of executable integrity.
+priv fn same_file_version(old: std.sys.Stat, current: std.sys.Stat) -> bool {
+    sin_audios.integrity.regular_single_link(old) && sin_audios.integrity.regular_single_link(current) &&
+        old.dev == current.dev && old.inode == current.inode && old.inode_hi == current.inode_hi &&
+        old.len == current.len && old.modified.ns == current.modified.ns
+}
+
+@derive(Copy)
+priv enum PostRunCheck { Unchanged, Rehash, Reject }
+
+priv fn post_run_check(before: std.sys.Stat, current: std.sys.Stat) -> PostRunCheck {
+    if !same_file_version(before, current) || before.mode != current.mode { return .Reject }
+    if before.changed.ns == current.changed.ns { return .Unchanged }
+    if current.changed.ns > before.changed.ns { .Rehash } else { .Reject }
+}
+
+priv fn verified_against(current: std.sys.Stat, verdict: sin_audios.integrity.Verdict) -> bool {
+    match verdict {
+        .Valid(stamp) => sin_audios.integrity.same_snapshot(current, stamp) && current.mode == stamp.mode
+        _ => false
+    }
+}
+
+priv fn post_run_stamp(path: str, before: std.sys.Stat, digest: str) -> Option<std.sys.Stat> needs { std.sys.Fs } {
+    let .Ok(current) = (try std.sys.Fs.lstat(path)) else { return .None }
+    match post_run_check(before, current) {
+        .Reject => .None
+        .Unchanged => .Some(current)
+        .Rehash => {
+            let verdict = sin_audios.integrity.inspect(path, .Exact(before.len), digest)
+            if verified_against(current, verdict) { .Some(current) } else { .None }
+        }
+    }
+}
+
+/// Keep the pre-launch check strict. Refresh both stamps together only after
+/// verifying every changed executable against its pin and rechecking the pair.
+pub fn Engine.confirm_after_run(mut engine: Engine) -> bool needs { std.sys.Fs } {
+    let directory = engine_directory(engine.root)
+    if !sin_audios.windows_paths.directory_safe(directory) || current_version_present(directory) { return false }
+    let binary = engine_path(directory, BINARY_NAME)
+    let .Some(launcher_stamp) = post_run_stamp(engine.launcher, engine.launcher_stamp, LAUNCHER_SHA256) else { return false }
+    let .Some(binary_stamp) = post_run_stamp(binary, engine.binary_stamp, BINARY_SHA256) else { return false }
+    if launcher_stamp.changed.ns == engine.launcher_stamp.changed.ns &&
+        binary_stamp.changed.ns == engine.binary_stamp.changed.ns { return true }
+    if !sin_audios.windows_paths.directory_safe(directory) || current_version_present(directory) ||
+        !sin_audios.integrity.unchanged(launcher_stamp, engine.launcher) ||
+        !sin_audios.integrity.unchanged(binary_stamp, binary) { return false }
+    engine.launcher_stamp = launcher_stamp
+    engine.binary_stamp = binary_stamp
+    true
+}
+
 /// Absolute parent directory of an executable file path, or `None` for unsafe form.
 priv fn root_directory(exe_path: str) -> Option<str> {
     if !sin_audios.integrity.file_path_shape(exe_path) { return .None }
