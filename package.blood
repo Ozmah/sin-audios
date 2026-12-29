@@ -8,7 +8,18 @@ Package {
     ]
     ffi: Ffi {
         symbols: [
+            "BeginUpdateResourceW",
+            "EndUpdateResourceW",
+            "FindResourceW",
+            "FreeLibrary",
             "GetModuleFileNameW",
+            "LoadLibraryExW",
+            "LoadResource",
+            "LockResource",
+            "MoveFileExW",
+            "RtlMoveMemory",
+            "SizeofResource",
+            "UpdateResourceW",
             "WinHttpCloseHandle",
             "WinHttpConnect",
             "WinHttpOpen",
@@ -20,6 +31,9 @@ Package {
             "WinHttpSetOption",
             "WinHttpSetTimeouts",
         ]
-        windows: Link { libs: ["winhttp", "kernel32"] }
+        windows: Link {
+            libs: ["winhttp", "kernel32"]
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
+        }
     }
 }

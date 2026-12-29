@@ -92,6 +92,17 @@ test "empty scans and existing TXT never start a batch" {
     assert editable(s.phase)
 }
 
+test "bundle failure blocks transcription and retry only requests setup" {
+    let s = State { total: 3, saved: 1 }
+    apply(mut s, .PhaseChanged(.BundleError))
+    assert command(mut s, .Start) is .None
+    assert command(mut s, .Resume) is .None
+    assert command(mut s, .Download) is .None
+    assert command(mut s, .Retry) is .Some(.Check)
+    assert s.phase == .Checking && s.saved == 1
+    assert command(mut s, .Retry) is .None
+}
+
 test "a successful repair offers resume instead of losing a partially saved batch" {
     let s = State { phase: .EngineError, total: 3, saved: 1 }
     assert command(mut s, .Retry) is .Some(.Check)

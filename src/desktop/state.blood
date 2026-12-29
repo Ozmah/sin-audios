@@ -2,7 +2,7 @@ namespace sin_audios.desktop
 
 @derive(Copy, Eq)
 pub enum Phase {
-    Checking, EngineError, ModelError, NeedDownload, Downloading
+    Checking, BundleError, EngineError, ModelError, NeedDownload, Downloading
     DownloadError(sin_audios.model_download.Failure)
     Home, Scanning, InvalidFolder, Empty, Conflicts, Review
     Running, Stopping, Stopped, WriteError, CleanupPending, Finished
@@ -76,7 +76,7 @@ priv fn command(mut s: State, move msg: Msg) -> Option<Request> {
             return .Some(.Resume)
         }
         .Stop if s.phase == .Running || s.phase == .Downloading => s.phase = .Stopping
-        .Retry if s.phase == .EngineError || s.phase == .ModelError || s.phase is .DownloadError(_) => {
+        .Retry if s.phase == .BundleError || s.phase == .EngineError || s.phase == .ModelError || s.phase is .DownloadError(_) => {
             s.phase = .Checking
             return .Some(.Check)
         }

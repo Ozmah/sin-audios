@@ -1,0 +1,55 @@
+namespace sin_audios.engine
+
+/// Separate CI-only entry point. Nothing in the desktop entry calls the updater.
+@target(os: "windows")
+pub extern service ResourceWriter {
+    fn begin(@ptr path: [u16], delete_existing: i32) -> u64 = "BeginUpdateResourceW";
+    fn update(handle: u64, kind: u64, name: u64, language: u16, @ptr data: [u8], size: u32) -> i32 = "UpdateResourceW";
+    fn finish(handle: u64, discard: i32) -> i32 = "EndUpdateResourceW";
+    fn map_data(@ptr path: [u16], file: u64, flags: u32) -> u64 = "LoadLibraryExW";
+    fn unmap(module: u64) -> i32 = "FreeLibrary";
+}
+
+priv fn matches_asset(asset: Asset, data: [u8]) -> bool {
+    data.len() == asset.size && std.enc.hex_32(std.crypto.sha256(data)) == asset.sha256
+}
+
+priv fn embed_asset(handle: u64, inputs: str, asset: Asset) -> bool needs { ResourceWriter, std.sys.Fs } {
+    let path = engine_path(inputs, asset.name)
+    let .Ok(data) = (try std.sys.Fs.read_regular_bounded_nofollow(path, asset.size)) else { return false }
+    matches_asset(asset, data.view_of()) &&
+        ResourceWriter.update(handle, RT_RCDATA, asset.id, 0, data.view_of(), asset.size.to_u32()) != 0
+}
+
+priv fn embed_all(handle: u64, inputs: str) -> bool needs { ResourceWriter, std.sys.Fs } {
+    for notice in notices() {
+        if !embed_asset(handle, inputs, notice) { return false }
+    }
+    embed_asset(handle, inputs, launcher_asset()) && embed_asset(handle, inputs, binary_asset())
+}
+
+/// Preserve Blood's manifest, icons and version resources. Read back the result
+/// as data into a clean directory using the same extractor as the desktop app.
+pub fn pack_image(root: str) -> u8 needs { ResourceWriter, Bundle, std.sys.Fs } {
+    if !sin_audios.windows_paths.directory_safe(root) { return 1 }
+    let inputs = engine_path(root, "inputs")
+    let exe = engine_path(root, "sin-audios.exe")
+    if !sin_audios.windows_paths.directory_safe(inputs) ||
+        sin_audios.directories.inspect(engine_path(root, ENGINE_DIR_NAME)) != .Missing { return 2 }
+    let .Ok(st) = (try std.sys.Fs.lstat(exe)) else { return 3 }
+    if !sin_audios.integrity.regular_single_link(st) { return 3 }
+    let path = std.sys.utf8_to_utf16_nul(exe)
+    let handle = ResourceWriter.begin(path, 0)
+    if handle == 0 { return 4 }
+    let complete = embed_all(handle, inputs)
+    let discard: i32 = if complete { 0 } else { 1 }
+    let finished = ResourceWriter.finish(handle, discard)
+    if !complete { return 5 }
+    if finished == 0 { return 6 }
+    // LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE | LOAD_LIBRARY_AS_IMAGE_RESOURCE
+    let module = ResourceWriter.map_data(path, 0, 0x60)
+    if module == 0 { return 7 }
+    let verified = prepare_from(module, exe).is_some()
+    if ResourceWriter.unmap(module) == 0 { return 8 }
+    if verified { 0 } else { 9 }
+}

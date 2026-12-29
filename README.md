@@ -29,30 +29,22 @@ The scanner recognizes `.opus`, `.ogg`, `.oga`, `.m4a`, `.mp3`, `.wav`, `.flac`,
 ## Requirements
 
 - Windows 10 or 11, x64.
-- A writable local folder for the app and about 741 MB for the two models.
+- A local folder only you can write to. Allow about 1.1 GB for the app, the
+  extracted engine and both models.
 - Internet access for the initial download or to replace missing or damaged models.
 
 ## Installation
 
-The current test build requires the two Hex 3.9.1 binaries alongside the app.
-The single-file release is still in development. See the [development notes](docs/development.md)
-for the toolchain and test instructions.
-
-1. Put `sin-audios.exe` in a writable folder. Place the Windows binaries from
-   Hex 3.9.1 in `engine\3.9.1` as shown below.
-
-   ```text
-   sin-audios.exe
-   engine/
-     3.9.1/
-       hex.com
-       hex.exe
-   ```
-
-2. Open `sin-audios.exe`. Approve each model download when prompted. The app
-   saves both files in `models` next to the executable.
+1. Extract `sin-audios.exe` from the [test build ZIP](docs/development.md#manual-windows-x64-build)
+   and open it in its own folder. No Hex installation is needed. The app
+   extracts the engine and licenses to `engine\3.9.1` beside the executable.
+2. Approve each model download when prompted. The app saves both files in
+   `models` next to the executable. You can reuse this folder from a previous build.
 3. Save your voice notes to a local folder. Paste its path into the app,
    select **Scan**, review the file count, and select **Start**.
+
+At startup the app checks the engine and restores missing or damaged files
+offline. It keeps damaged files with a `.damaged` extension.
 
 More information: [sin-audios.ozmah.dev](https://sin-audios.ozmah.dev) (coming soon).
 

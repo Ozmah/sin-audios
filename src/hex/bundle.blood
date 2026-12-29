@@ -1,0 +1,151 @@
+namespace sin_audios.engine
+
+/// One manifest for the build-time packer and runtime extraction. IDs are
+/// integer resource names (MAKEINTRESOURCE), never paths supplied by the PE.
+priv const RT_RCDATA: u64 = 10
+
+priv struct Asset {
+    id: u64
+    name: str
+    size: u64
+    sha256: str
+}
+
+priv fn launcher_asset() -> Asset {
+    Asset { id: 301, name: LAUNCHER_NAME, size: 358_328, sha256: LAUNCHER_SHA256 }
+}
+
+priv fn binary_asset() -> Asset {
+    Asset { id: 302, name: BINARY_NAME, size: 136_034_232, sha256: BINARY_SHA256 }
+}
+
+priv fn notices() -> Vec<Asset> {
+    [
+        Asset { id: 303, name: "HEX-LICENSE.txt", size: 1076,
+            sha256: "0c267f186f600c6f4d9d229d1792861361f2c433cfb23054fece61f227006344" },
+        Asset { id: 304, name: "HEX-THIRD-PARTY-NOTICES.md", size: 26_204,
+            sha256: "f20ee8d2a9053390cbb88af18c4a4973630311d316eaed505d93715deec7df57" },
+        Asset { id: 305, name: "SIN-AUDIOS-LICENSE.txt", size: 1080,
+            sha256: "ad9928397daf22f349fc764c24d917c309d9c6acede7318375dc757462b616df" },
+        Asset { id: 306, name: "BLOOD-LICENSE.txt", size: 1064,
+            sha256: "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" },
+        Asset { id: 307, name: "BLOOD-THIRD-PARTY-NOTICES.md", size: 26_387,
+            sha256: "cd28d853c550438c5d757680e8db4dc43f82980d161c6e20ef9489913110eaab" },
+        Asset { id: 308, name: "UNICODE-LICENSE.txt", size: 1995,
+            sha256: "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96" },
+    ]
+}
+
+@target(os: "windows")
+pub shareable extern service Bundle {
+    fn find(module: u64, name: u64, kind: u64) -> u64 = "FindResourceW";
+    fn size(module: u64, info: u64) -> u32 = "SizeofResource";
+    fn load(module: u64, info: u64) -> u64 = "LoadResource";
+    fn lock(resource: u64) -> u64 = "LockResource";
+    fn copy_bytes(@ptr mut dest: [u8], src: u64, count: u64) = "RtlMoveMemory";
+    fn move_file(@ptr source: [u16], @ptr target: [u16], flags: u32) -> i32 = "MoveFileExW";
+}
+
+priv fn block_size(size: u64, offset: u64, capacity: u64) -> u64 {
+    if offset >= size { return 0 }
+    if size - offset < capacity { size - offset } else { capacity }
+}
+
+/// The module must stay mapped until the last copy. Never allocate a second
+/// engine-sized buffer or copy beyond either the resource or the stack buffer.
+priv fn extract(module: u64, asset: Asset, fd: std.os.Fd) -> bool needs { Bundle, std.sys.Fs } {
+    let info = Bundle.find(module, asset.id, RT_RCDATA)
+    if info == 0 || Bundle.size(module, info).to_u64() != asset.size { return false }
+    let resource = Bundle.load(module, info)
+    if resource == 0 { return false }
+    let address = Bundle.lock(resource)
+    if address == 0 || address > std.u64.MAX - asset.size { return false }
+    let block: [u8; 65_536] = [0; 65_536]
+    let offset: u64 = 0
+    while offset < asset.size {
+        let n = block_size(asset.size, offset, block.len())
+        Bundle.copy_bytes(mut block, address + offset, n)
+        if (try std.sys.Fs.write_all(fd, block[0..n])) is .Err(_) { return false }
+        offset += n
+    }
+    true
+}
+
+/// Same-directory rename without MOVEFILE_REPLACE_EXISTING or cross-volume copy.
+priv fn move_new(source: str, target: str) -> bool needs { Bundle } {
+    let from = std.sys.utf8_to_utf16_nul(source)
+    let to = std.sys.utf8_to_utf16_nul(target)
+    Bundle.move_file(from, to, 0) != 0
+}
+
+/// A rename can update the change time, but must preserve identity and content metadata.
+priv fn same_backup(old: std.sys.Stat, saved: std.sys.Stat) -> bool {
+    sin_audios.integrity.regular_single_link(old) && sin_audios.integrity.regular_single_link(saved) &&
+        old.dev == saved.dev && old.inode == saved.inode && old.inode_hi == saved.inode_hi &&
+        old.len == saved.len && old.modified.ns == saved.modified.ns
+}
+
+/// Preserve a damaged file rather than overwriting a possibly unrelated entry.
+/// If publication is interrupted, the next startup can fill the missing slot.
+priv fn publish_asset(
+    directory: str, target: str, asset: Asset, temp: sin_audios.staging.Temp, damaged: Option<std.sys.Stat>,
+) -> bool needs { Bundle, std.sys.Fs } {
+    let .Ok(source) = (try temp.path().to_str()) else { return false }
+    if !temp.matches(asset.size) { return false }
+    let .Valid(stamp) = sin_audios.integrity.inspect(source, .Exact(asset.size), asset.sha256) else { return false }
+    if !sin_audios.windows_paths.directory_safe(directory) || current_version_present(directory) { return false }
+    if damaged is .Some(old) {
+        let backup = "${source}.damaged"
+        if !sin_audios.integrity.unchanged(old, target) || !move_new(target, backup) { return false }
+        let .Ok(saved) = (try std.sys.Fs.lstat(backup)) else { return false }
+        if !same_backup(old, saved) { return false }
+    }
+    temp.matches(asset.size) && sin_audios.integrity.unchanged(stamp, source) && move_new(source, target)
+}
+
+priv fn ensure_asset(module: u64, directory: str, asset: Asset) -> Option<std.sys.Stat> needs { Bundle, std.sys.Fs } {
+    let target = engine_path(directory, asset.name)
+    let damaged: Option<std.sys.Stat> = match sin_audios.integrity.inspect(target, .Exact(asset.size), asset.sha256) {
+        .Valid(stamp) => return .Some(stamp)
+        .Unsafe => return .None
+        .Damaged(stamp) => .Some(stamp)
+        .Missing => .None
+    }
+    let .Ok(file) = (try std.sys.AtomicFile.create(target, 384)) else { return .None }
+    let (path, fd) = std.sys.AtomicFile.into_parts(move file)
+    let .Some(temp) = sin_audios.staging.capture(directory, path, fd) else {
+        std.sys.Fs.close_quiet(move fd)
+        return .None
+    }
+    let synced = temp.matches(0) && extract(module, asset, fd) && (try std.sys.Fs.sync(fd, .Stable)) is .Ok(_)
+    let closed = (try std.sys.Fs.close(move fd)) is .Ok(_)
+    if !synced || !closed || !publish_asset(directory, target, asset, temp, damaged) {
+        let _ = temp.cleanup()
+        return .None
+    }
+    let .Valid(stamp) = sin_audios.integrity.inspect(target, .Exact(asset.size), asset.sha256) else { return .None }
+    .Some(stamp)
+}
+
+priv fn prepare_from(module: u64, exe: str) -> Option<Engine> needs { Bundle, std.sys.Fs } {
+    let .Some(root) = root_directory(exe) else { return .None }
+    let parent = std.path.join_in(.Windows, root, ENGINE_DIR_NAME)
+    let directory = engine_directory(root)
+    if sin_audios.directories.ensure_directory(parent) is .Err(_) ||
+        sin_audios.directories.ensure_directory(directory) is .Err(_) || current_version_present(directory) {
+        return .None
+    }
+    for notice in notices() {
+        if ensure_asset(module, directory, notice).is_none() { return .None }
+    }
+    let .Some(binary_stamp) = ensure_asset(module, directory, binary_asset()) else { return .None }
+    let .Some(launcher_stamp) = ensure_asset(module, directory, launcher_asset()) else { return .None }
+    let engine = Engine { launcher: engine_path(directory, LAUNCHER_NAME), root, launcher_stamp, binary_stamp }
+    if !engine.intact() { return .None }
+    .Some(engine)
+}
+
+/// Only startup and explicit setup retries may repair the portable engine.
+pub fn prepare(exe: str) -> Option<Engine> needs { Bundle, std.sys.Fs } {
+    prepare_from(0, exe)
+}

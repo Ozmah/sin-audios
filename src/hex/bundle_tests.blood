@@ -1,0 +1,58 @@
+namespace sin_audios.engine
+
+test "portable resources have unique integer IDs and safe distinct file names" {
+    let assets = notices()
+    assets.push(launcher_asset())
+    assets.push(binary_asset())
+    assert assets.len() == 8
+    for i in 0..assets.len() {
+        let asset = assets[i]
+        assert asset.id > 0 && asset.id <= 65_535
+        assert asset.size > 0 && asset.size <= BINARY_LIMIT
+        assert asset.sha256.len() == 64 && std.enc.is_lower_hex(asset.sha256)
+        assert sin_audios.windows_paths.safe_component(asset.name)
+        assert !std.text.eq_ignore_ascii_case(asset.name, CURRENT_VERSION_NAME)
+        for j in 0..i {
+            assert asset.id != assets[j].id
+            assert !std.text.eq_ignore_ascii_case(asset.name, assets[j].name)
+        }
+    }
+    assert launcher_asset().size == 358_328 && launcher_asset().size <= LAUNCHER_LIMIT
+    assert binary_asset().size == 136_034_232
+    assert launcher_asset().name == LAUNCHER_NAME && launcher_asset().sha256 == LAUNCHER_SHA256
+    assert binary_asset().name == BINARY_NAME && binary_asset().sha256 == BINARY_SHA256
+}
+
+test "packer rejects changed bytes truncation and trailing data" {
+    let asset = Asset { id: 1, name: "sample", size: 3,
+        sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" }
+    assert matches_asset(asset, b"abc")
+    assert !matches_asset(asset, b"abd")
+    assert !matches_asset(asset, b"ab")
+    assert !matches_asset(asset, b"abcd")
+}
+
+test "resource copies stay inside both the output block and the pinned resource" {
+    assert block_size(0, 0, 65536) == 0
+    assert block_size(65536, 0, 65536) == 65536
+    assert block_size(65537, 0, 65536) == 65536
+    assert block_size(65537, 65536, 65536) == 1
+    assert block_size(65537, 65537, 65536) == 0
+    assert block_size(65537, 65538, 65536) == 0
+    assert block_size(std.u64.MAX, std.u64.MAX - 8, 4) == 4
+}
+
+test "quarantine must retain the original single link file identity" {
+    let old = std.sys.Stat { kind: .File, len: 12, modified: std.time.Timestamp { ns: 10 }, inode: 1, dev: 2, nlink: 1 }
+    let saved = old
+    saved.changed = std.time.Timestamp { ns: 11 }
+    assert same_backup(old, saved)
+    saved.nlink = 2
+    assert !same_backup(old, saved)
+    saved.nlink = 1
+    saved.inode_hi = 1
+    assert !same_backup(old, saved)
+    saved.inode_hi = 0
+    saved.kind = .Symlink
+    assert !same_backup(old, saved)
+}

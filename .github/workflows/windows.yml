@@ -52,7 +52,7 @@ jobs:
       - name: Lint and check for dead code
         shell: bash
         run: |
-          lint=$(blood.exe --frozen lint --dead --entry sin_audios.main 2>&1) || { echo "$lint"; exit 1; }
+          lint=$(blood.exe --frozen lint --dead --entry sin_audios.main --entry sin_audios.pack.main 2>&1) || { echo "$lint"; exit 1; }
           echo "$lint"
           grep -q '^total: 0 dead ' <<< "$lint"
 
@@ -60,7 +60,27 @@ jobs:
         shell: bash
         run: bash .github/scripts/test-vm.sh
 
-      - name: Build sin-audios.exe
+      - name: Stage official Hex 3.9.1 binaries and license files
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'bundle'
+          $inputs = Join-Path $root 'inputs'
+          New-Item -ItemType Directory -Path $root | Out-Null
+          New-Item -ItemType Directory -Path $inputs | Out-Null
+          $release = 'https://github.com/anomalyco/hex/releases/download/v3.9.1'
+          $sources = 'https://raw.githubusercontent.com/anomalyco/hex/26e54a836bad1398b825bccd436b67eb573004b5'
+          # The Blood packer checks every size and SHA-256 before embedding.
+          foreach ($ext in 'com', 'exe') {
+            Invoke-WebRequest "$release/hex-3.9.1-windows-x64.$ext" -OutFile "$inputs\hex.$ext"
+          }
+          Invoke-WebRequest "$sources/LICENSE" -OutFile "$inputs\HEX-LICENSE.txt"
+          Invoke-WebRequest "$sources/THIRD_PARTY_NOTICES.md" -OutFile "$inputs\HEX-THIRD-PARTY-NOTICES.md"
+          Copy-Item LICENSE "$inputs\SIN-AUDIOS-LICENSE.txt"
+          Copy-Item "$env:RUNNER_TEMP\blood\LICENSE" "$inputs\BLOOD-LICENSE.txt"
+          Copy-Item "$env:RUNNER_TEMP\blood\THIRD-PARTY-NOTICES.md" "$inputs\BLOOD-THIRD-PARTY-NOTICES.md"
+          Copy-Item "$env:RUNNER_TEMP\blood\UNICODE-LICENSE.txt" "$inputs\UNICODE-LICENSE.txt"
+          "SIN_AUDIOS_BUNDLE=$root" >> $env:GITHUB_ENV
+
+      - name: Build the desktop app and the separate Blood packer
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
@@ -71,16 +91,45 @@ jobs:
           if (!(Test-Path $env:BLOOD_CC) -or !(Test-Path "$env:ProgramFiles\LLVM\bin\lld-link.exe")) {
             throw 'Missing LLVM toolchain'
           }
-          $exe = Join-Path $env:RUNNER_TEMP 'sin-audios.exe'
+          $exe = Join-Path $env:SIN_AUDIOS_BUNDLE 'sin-audios.exe'
           blood.exe --frozen build sin_audios.main -o $exe
           if ($LASTEXITCODE -ne 0) { throw 'Windows build failed' }
-          if ((Get-Item -LiteralPath $exe).Length -eq 0) { throw 'Empty executable' }
+          blood.exe --frozen build sin_audios.pack.main -o "$env:RUNNER_TEMP\pack.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Packer build failed' }
+
+      - name: Embed pinned resources and verify clean extraction
+        run: |
+          $pack = Start-Process -FilePath "$env:RUNNER_TEMP\pack.exe" -Wait -PassThru
+          if ($pack.ExitCode -ne 0) { throw "Packaging failed (stage $($pack.ExitCode))" }
+          $inputs = Join-Path $env:SIN_AUDIOS_BUNDLE 'inputs'
+          $engine = Join-Path $env:SIN_AUDIOS_BUNDLE 'engine\3.9.1'
+          foreach ($file in Get-ChildItem -LiteralPath $inputs -File) {
+            $copy = Join-Path $engine $file.Name
+            if ((Get-FileHash -LiteralPath $copy).Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash) {
+              throw "Resource round trip failed for $($file.Name)"
+            }
+          }
+
+      - name: Verify the GUI subsystem without launching the app
+        run: |
+          $exe = Join-Path $env:SIN_AUDIOS_BUNDLE 'sin-audios.exe'
+          $stream = [System.IO.File]::OpenRead($exe)
+          try {
+            $pe = [System.Reflection.PortableExecutable.PEReader]::new($stream)
+            $subsystem = $pe.PEHeaders.PEHeader.Subsystem
+            if ($subsystem -ne [System.Reflection.PortableExecutable.Subsystem]::WindowsGui) {
+              throw "Expected WindowsGui, got '$subsystem'"
+            }
+          } finally {
+            if ($pe) { $pe.Dispose() }
+            $stream.Dispose()
+          }
           "sin-audios.exe SHA-256: $((Get-FileHash $exe -Algorithm SHA256).Hash)" >> $env:GITHUB_STEP_SUMMARY
 
       - name: Upload the unsigned test executable
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sin-audios-windows-x64
-          path: ${{ runner.temp }}/sin-audios.exe
+          path: ${{ runner.temp }}/bundle/sin-audios.exe
           if-no-files-found: error
           retention-days: 7

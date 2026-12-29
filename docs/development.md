@@ -14,6 +14,11 @@ blood --frozen test sin_audios.job -k 'sin_audios.job.' --engine vm
 ```
 
 Keep `tests/integration/` out of VM runs. Host tests require separate authorization.
+Check both entry points for dead code:
+
+```sh
+blood --frozen lint --dead --entry sin_audios.main --entry sin_audios.pack.main
+```
 
 ## Manual Windows x64 build
 
@@ -31,9 +36,31 @@ before running it. Only the exact refusal below can leave a build successful wit
 incomplete coverage. Check the run summary for affected tests and the executable hash.
 
 Download `sin-audios-windows-x64` from **Artifacts** within seven days. Extract
-`sin-audios.exe` and compare its SHA-256 (not the ZIP's) with the summary. Follow
-the [test build setup](../README.md#installation) for Hex. CI does not run the
-executable, bundle Hex or the models, sign binaries, or publish a release.
+`sin-audios.exe` and compare its SHA-256 (not the ZIP's) with the summary.
+CI runs only the packaging tool, not the desktop app or Hex. It does not
+download models, sign binaries or publish a release.
+
+### Portable build
+
+`blood --frozen build sin_audios.main` alone produces an unpackaged image.
+The workflow stages [Hex 3.9.1 for Windows x64](https://github.com/anomalyco/hex/releases/tag/v3.9.1)
+and license files in `inputs/` under `SIN_AUDIOS_BUNDLE`, beside that image.
+`sin_audios.pack.main` is a separate Blood executable. It checks each input
+against `src/hex/bundle.blood` before adding it as `RT_RCDATA`. Keep license
+bytes unchanged (including LF endings) or deliberately update the pins.
+
+The packer maps the result as data and uses the desktop extractor in a clean
+directory. CI compares the extracted files with the inputs, checks the GUI
+subsystem and hashes the final image. Only `sin-audios.exe` is uploaded.
+Packer exit codes: 1–3 invalid layout, 4 opening the image, 5 input validation
+or resource update, 6 committing resources, 7–8 mapping or unmapping, 9 extraction.
+
+Startup and explicit setup retries can repair files. Downloads and batches
+only inspect Hex. Extraction uses exclusive sibling files, verifies size and
+SHA-256 before and after publication, and never replaces an occupied name.
+Damaged files move aside before publication; interruption can leave a backup
+and an empty slot. Unsafe paths, links and `current-version` block setup.
+Directory checks are snapshots, not locks: use a private, writable directory.
 
 ## Blood 0.0.24 VM refusals
 

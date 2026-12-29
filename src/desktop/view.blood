@@ -155,9 +155,13 @@ priv fn view_phase(mut v: ui.View<Msg>, s: State) {
             view_title(mut v, view_tr(s.spanish, "Comprobando", "Checking"))
             view_paragraph(mut v, view_tr(s.spanish, "Verificando el motor y los modelos locales…", "Checking the engine and local models…"))
         }
-        .EngineError => {
+        .BundleError | .EngineError => {
             view_title(mut v, view_tr(s.spanish, "Error del motor", "Engine error"))
-            view_notice(mut v, view_tr(s.spanish, "Falló la verificación o la ejecución del motor.", "The engine failed verification or execution."))
+            if s.phase == .BundleError {
+                view_notice(mut v, view_tr(s.spanish, "No se pudo preparar Hex. Comprueba el espacio y los permisos de escritura de la carpeta de la aplicación.", "Could not prepare Hex. Check free space and write access to the app folder."))
+            } else {
+                view_notice(mut v, view_tr(s.spanish, "Falló la verificación o la ejecución del motor.", "The engine failed verification or execution."))
+            }
             v.row("actions", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, gap: 10.0, align: ui.Align.Center }) { mut v =>
                 view_primary_button(mut v, "retry", view_tr(s.spanish, "Reintentar", "Retry"), Msg.Retry)
             }

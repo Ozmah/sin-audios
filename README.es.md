@@ -31,34 +31,24 @@ La aplicación reconoce archivos `.opus`, `.ogg`, `.oga`, `.m4a`, `.mp3`, `.wav`
 ## Requisitos
 
 - Windows 10 u 11 de 64 bits (x64).
-- Una carpeta local con permisos de escritura para la aplicación y unos 741 MB
-  de espacio libre para los dos modelos.
+- Una carpeta local donde solo tú tengas permisos de escritura. Reserva unos
+  1.1 GB para la aplicación, el motor extraído y los dos modelos.
 - Conexión a internet para la descarga inicial o para reponer modelos que falten
   o estén dañados.
 
 ## Instalación
 
-La versión de prueba actual requiere dos archivos de Hex 3.9.1. La versión
-que los incluirá en un solo ejecutable sigue en desarrollo. Si quieres compilar
-la aplicación o ejecutar las pruebas, consulta las [notas de desarrollo](docs/development.md)
-en inglés.
-
-1. Guarda `sin-audios.exe` en una carpeta donde tengas permisos de escritura.
-   Coloca los dos archivos de Hex 3.9.1 para Windows en `engine\3.9.1`:
-
-   ```text
-   sin-audios.exe
-   engine/
-     3.9.1/
-       hex.com
-       hex.exe
-   ```
-
-2. Abre `sin-audios.exe` y autoriza la descarga de cada modelo cuando la
-   aplicación te lo pida. Ambos se guardan en la carpeta `models`, junto al
-   ejecutable.
+1. Extrae `sin-audios.exe` del ZIP de la [compilación de prueba](docs/development.md#manual-windows-x64-build)
+   y ábrelo en una carpeta propia. No necesitas instalar Hex. La aplicación
+   extrae el motor y las licencias en `engine\3.9.1` junto al ejecutable.
+2. Autoriza la descarga de cada modelo cuando la aplicación te lo pida.
+   Ambos se guardan en `models` junto al ejecutable. Si ya tienes esa carpeta
+   de una versión anterior, puedes reutilizarla.
 3. Guarda los audios en una carpeta local. Pega la ruta en la aplicación,
    selecciona **Escanear**, revisa la cantidad de archivos y selecciona **Iniciar**.
+
+Al arrancar, la aplicación verifica el motor y recupera archivos faltantes o
+dañados sin conexión. Conserva los archivos dañados con la extensión `.damaged`.
 
 Más información en [sin-audios.ozmah.dev](https://sin-audios.ozmah.dev) (próximamente).
 

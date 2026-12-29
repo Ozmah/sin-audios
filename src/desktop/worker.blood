@@ -29,7 +29,12 @@ priv fn engine_report(engine: sin_audios.engine.Engine) -> sin_audios.models.Hex
     }
 }
 
-priv fn setup(exe: str) -> Update needs { std.sys.Fs } {
+priv fn setup(exe: str) -> Update needs { std.sys.Fs, sin_audios.engine.Bundle } {
+    let .Some(engine) = sin_audios.engine.prepare(exe) else { return .PhaseChanged(.BundleError) }
+    model_update(sin_audios.models.prepare(exe, engine_report(engine)))
+}
+
+priv fn check_download(exe: str) -> Update needs { std.sys.Fs } {
     let .Some(engine) = sin_audios.engine.inspect(exe) else { return .PhaseChanged(.EngineError) }
     model_update(sin_audios.models.prepare(exe, engine_report(engine)))
 }
@@ -37,11 +42,11 @@ priv fn setup(exe: str) -> Update needs { std.sys.Fs } {
 priv fn download(exe: str, model: sin_audios.models.Model) -> Update
     needs { std.sys.Fs, sin_audios.winhttp.WinHttp, sin_audios.winhttp.Progress } {
     // Recheck what is missing. Never extend one click to a different artifact.
-    let offer = setup(exe)
+    let offer = check_download(exe)
     let .Offer(next) = offer else { return offer }
     if next != model { return offer }
     match sin_audios.model_download.ensure_model(.Granted, exe, model) {
-        .LocalValid | .Downloaded => setup(exe)
+        .LocalValid | .Downloaded => check_download(exe)
         .Cancelled => offer
         .Failed(reason) => .PhaseChanged(.DownloadError(reason))
     }
@@ -110,7 +115,7 @@ priv fn run_pending(
 priv fn work(
     launch: Launch, requests: std.sync.Channel<Request>, updates: std.sync.Channel<Update>,
     stop: std.sync.Atomic<bool>, received: std.sync.Atomic<u64>,
-) needs { std.sys.Fs, std.sys.Process, sin_audios.winhttp.WinHttp } {
+) needs { std.sys.Fs, std.sys.Process, sin_audios.winhttp.WinHttp, sin_audios.engine.Bundle } {
     let pending: Option<sin_audios.job.Job> = .None
     let generation: u64 = 0
     loop {
