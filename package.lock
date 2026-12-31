@@ -71,6 +71,7 @@ Lock {
       commit: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
       hash: "blake3:e4e07d8590da911b14f8192064170dc51ec9303924499fd6263daef58aa12a50"
       path: "pkg/ui/desktop"
+      test_only: true
       allow_ffi: true
     }
     LockedDep {

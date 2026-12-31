@@ -2,8 +2,8 @@ namespace sin_audios.pack
 
 /// Build tool only. Never dispatched by sin_audios.main.
 pub fn main() -> u8 {
-    provide { std.sys.Host, sin_audios.engine.ResourceWriter, sin_audios.engine.Bundle } {
+    provide { std.sys.Host, ResourceWriter, sin_audios.engine.Bundle } {
         let root = std.sys.Env.var_non_empty("SIN_AUDIOS_BUNDLE").unwrap_or("")
-        sin_audios.engine.pack_image(root)
+        pack_image(root)
     }
 }

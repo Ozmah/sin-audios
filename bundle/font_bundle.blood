@@ -1,0 +1,38 @@
+namespace sin_audios.engine
+
+priv const FONT_DIR_NAME: str = "fonts"
+
+/// Publish the license texts before their fonts. These are not Hex dependencies.
+priv fn font_assets() -> Vec<Asset> {
+    [
+        Asset { id: 401, name: "Sora-OFL.txt", size: 4385,
+            sha256: "ba0b9729c9428ba79a0459ab8ec575791b51509dbec213e383d0316d37fec299" },
+        Asset { id: 402, name: "Onest-OFL.txt", size: 4384,
+            sha256: "071195d8806e226faeee60259c28ca67b458227af5195a73f5cfcab06e3003bc" },
+        Asset { id: 403, name: "IBMPlexMono-OFL.txt", size: 4456,
+            sha256: "7e6b2818edbd8f6a01ae80641cc8f16a51080d08fb4e532be3a0b6f74adb07da" },
+        Asset { id: 404, name: sin_audios.fonts.SORA_SEMIBOLD, size: 46_216,
+            sha256: "4e79171a1720d04b72eb68bd7604f85888c31c05bb6b432147d4524e9439af30" },
+        Asset { id: 405, name: sin_audios.fonts.ONEST_REGULAR, size: 90_296,
+            sha256: "5d27bd7fe4b79e94bbe64e7eed75a2ab9921dd603b2cf02ceb9a19150de48f2c" },
+        Asset { id: 406, name: sin_audios.fonts.ONEST_SEMIBOLD, size: 90_568,
+            sha256: "030d1bae9b38f45a1d821bf9d76006450982b41c3ab96cd0c72960e01e674436" },
+        Asset { id: 407, name: sin_audios.fonts.PLEX_MEDIUM, size: 129_796,
+            sha256: "249a8ba4a836742e86a7465dcfa30ea433a8c50b5d1ec7eaeecab28403409760" },
+    ]
+}
+
+priv fn prepare_fonts_from(module: u64, exe: str) -> Option<str> needs { Bundle, std.sys.Fs } {
+    let .Some(root) = root_directory(exe) else { return .None }
+    let directory = engine_path(root, FONT_DIR_NAME)
+    if sin_audios.directories.ensure_directory(directory) is .Err(_) { return .None }
+    for asset in font_assets() {
+        if ensure_asset(module, directory, asset).is_none() { return .None }
+    }
+    .Some(directory)
+}
+
+/// Optional UI assets: a failed verification must not prevent engine recovery.
+pub fn prepare_fonts(exe: str) -> Option<str> needs { Bundle, std.sys.Fs } {
+    prepare_fonts_from(0, exe)
+}

@@ -1,27 +1,20 @@
 Package {
     name: "sin_audios"
-    toolchain: "0.0.26"
     version: "0.0.11"
     entry: "sin_audios.main"
     deps: [
+        Dep { name: "sin_audios.bundle", allow_ffi: true },
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
         Dep { name: "ui.app", source: .Blood, allow_ffi: true },
+    ]
+    // Windows: keep ui.desktop test-only until Blood fixes
+    // https://github.com/anomalyco/blood/issues/214. See docs/development.md.
+    test_deps: [
         Dep { name: "ui.desktop", source: .Blood, allow_ffi: true },
     ]
     ffi: Ffi {
         symbols: [
-            "BeginUpdateResourceW",
-            "EndUpdateResourceW",
-            "FindResourceW",
-            "FreeLibrary",
             "GetModuleFileNameW",
-            "LoadLibraryExW",
-            "LoadResource",
-            "LockResource",
-            "MoveFileExW",
-            "RtlMoveMemory",
-            "SizeofResource",
-            "UpdateResourceW",
             "WinHttpCloseHandle",
             "WinHttpConnect",
             "WinHttpOpen",
@@ -32,9 +25,11 @@ Package {
             "WinHttpSendRequest",
             "WinHttpSetOption",
             "WinHttpSetTimeouts",
+            "sin_audios_pick_folder",
         ]
         windows: Link {
-            libs: ["winhttp", "kernel32"]
+            c_sources: ["platform/folder_picker_win.c"]
+            libs: ["winhttp", "kernel32", "ole32", "uuid", "user32"]
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
         }
     }

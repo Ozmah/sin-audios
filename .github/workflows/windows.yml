@@ -52,7 +52,7 @@ jobs:
       - name: Lint and check for dead code
         shell: bash
         run: |
-          lint=$(blood.exe --frozen lint --dead --entry sin_audios.main --entry sin_audios.pack.main 2>&1) || { echo "$lint"; exit 1; }
+          lint=$(blood.exe --frozen lint --dead --entry sin_audios.main --entry sin_audios.pack.main --entry sin_audios.preview.main 2>&1) || { echo "$lint"; exit 1; }
           echo "$lint"
           grep -q '^total: 0 dead ' <<< "$lint"
 
@@ -60,7 +60,7 @@ jobs:
         shell: bash
         run: bash .github/scripts/test-vm.sh
 
-      - name: Stage official Hex 3.9.1 binaries and license files
+      - name: Stage official Hex 3.9.1 binaries, desktop fonts and licenses
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'bundle'
           $inputs = Join-Path $root 'inputs'
@@ -78,6 +78,8 @@ jobs:
           Copy-Item "$env:RUNNER_TEMP\blood\LICENSE" "$inputs\BLOOD-LICENSE.txt"
           Copy-Item "$env:RUNNER_TEMP\blood\THIRD-PARTY-NOTICES.md" "$inputs\BLOOD-THIRD-PARTY-NOTICES.md"
           Copy-Item "$env:RUNNER_TEMP\blood\UNICODE-LICENSE.txt" "$inputs\UNICODE-LICENSE.txt"
+          Copy-Item 'assets\fonts\*.ttf' $inputs
+          Copy-Item 'assets\fonts\*-OFL.txt' $inputs
           "SIN_AUDIOS_BUNDLE=$root" >> $env:GITHUB_ENV
 
       - name: Build the desktop app and the separate Blood packer
@@ -97,14 +99,35 @@ jobs:
           blood.exe --frozen build sin_audios.pack.main -o "$env:RUNNER_TEMP\pack.exe"
           if ($LASTEXITCODE -ne 0) { throw 'Packer build failed' }
 
+          # Check the linked images, not just the manifests. Never load either image.
+          function Read-Imports([string]$image) {
+            $lines = & dumpbin.exe /imports $image
+            if ($LASTEXITCODE -ne 0) { throw 'Could not inspect PE imports' }
+            $text = $lines -join "`n"
+            if ($text -notmatch '\bFindResourceW\b') { throw 'Missing shared resource reader' }
+            return $text
+          }
+          $appImports = Read-Imports $exe
+          $packImports = Read-Imports "$env:RUNNER_TEMP\pack.exe"
+          foreach ($symbol in 'BeginUpdateResourceW', 'UpdateResourceW', 'EndUpdateResourceW') {
+            if ($appImports -match "\b$symbol\b" -or $packImports -notmatch "\b$symbol\b") {
+              throw "Expected $symbol only in the build tool"
+            }
+          }
+          if ($packImports -match '\b(winhttp|user32|ole32|gdi32|d3d12|dwrite|dxgi|dcomp|dwmapi|imm32|oleaut32)\.dll\b') {
+            throw 'Desktop dependencies leaked into the packer'
+          }
+
       - name: Embed pinned resources and verify clean extraction
         run: |
           $pack = Start-Process -FilePath "$env:RUNNER_TEMP\pack.exe" -Wait -PassThru
           if ($pack.ExitCode -ne 0) { throw "Packaging failed (stage $($pack.ExitCode))" }
           $inputs = Join-Path $env:SIN_AUDIOS_BUNDLE 'inputs'
           $engine = Join-Path $env:SIN_AUDIOS_BUNDLE 'engine\3.9.1'
+          $fonts = Join-Path $env:SIN_AUDIOS_BUNDLE 'fonts'
           foreach ($file in Get-ChildItem -LiteralPath $inputs -File) {
-            $copy = Join-Path $engine $file.Name
+            $directory = if ($file.Extension -eq '.ttf' -or $file.Name -like '*-OFL.txt') { $fonts } else { $engine }
+            $copy = Join-Path $directory $file.Name
             if ((Get-FileHash -LiteralPath $copy).Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash) {
               throw "Resource round trip failed for $($file.Name)"
             }

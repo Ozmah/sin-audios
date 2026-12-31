@@ -1,0 +1,16 @@
+Package {
+    name: "sin_audios.bundle"
+    version: "0.0.11"
+    caps: []
+    ffi: Ffi {
+        symbols: [
+            "FindResourceW",
+            "LoadResource",
+            "LockResource",
+            "MoveFileExW",
+            "RtlMoveMemory",
+            "SizeofResource",
+        ]
+        windows: Link { libs: ["kernel32"] }
+    }
+}

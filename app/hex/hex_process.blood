@@ -1,11 +1,31 @@
 namespace sin_audios.hex_process
 
-/// Captured-output limit passed to `std.sys.run_bytes`.
+/// Per-stream bound for raw Hex output.
 ///
 /// Hex caps transcript text at 16 MiB (16_777_216 bytes). Worst-case JSON escaping expands
 /// each byte up to 6x (100_663_296 bytes); 128 MiB leaves headroom for the response envelope
-/// and error metadata.
+/// and error metadata. Blood 0.0.26 enforces the same bound in `wait_within`.
 priv const OUTPUT_LIMIT: u64 = 134_217_728
+
+/// Poll for cancellation without resetting the command's total timeout.
+priv const WAIT_SLICE_NS: u64 = 20_000_000
+priv const DRAIN_SLICE_NS: u64 = 100_000_000
+
+/// Pure classification of a poll loop stop condition.
+@derive(Copy, Eq)
+priv enum StopReason {
+    Continue
+    Cancelled
+    OutputLimit
+    Timeout
+}
+
+priv fn stop_reason(stopped: bool, stdout_len: u64, stderr_len: u64, timed_out: bool) -> StopReason {
+    if stopped { return .Cancelled }
+    if stdout_len > OUTPUT_LIMIT || stderr_len > OUTPUT_LIMIT { return .OutputLimit }
+    if timed_out { return .Timeout }
+    .Continue
+}
 
 /// Pure reason a trusted configuration value or audio path was rejected before spawning.
 @derive(Copy, Eq)
@@ -62,7 +82,7 @@ priv fn build_command(config: Config, audio_path: str) -> Result<std.sys.Command
     .Ok(command)
 }
 
-/// Pure classification of one `std.sys.run_bytes` result.
+/// Pure classification of one completed Hex execution.
 ///
 /// Spawn failure, timeout, truncated output, signal termination and unknown status become
 /// `EngineFailure`. Exit code 130 becomes `Cancelled` and discards any captured stdout bytes.
@@ -92,6 +112,61 @@ priv fn classify_output(
     }
 }
 
+/// Blood 0.0.26 drains both streams into bounded buffers while waiting. Keep
+/// them there until exit; zero-time reads would repeatedly cancel pending IO.
+/// An expired read is not EOF: never accept a valid-looking partial response.
+priv fn drain_hex(
+    mut child: std.sys.IoChild, exit: std.sys.Exit, stop: std.sync.Atomic<bool>,
+) -> sin_audios.transcription.Outcome {
+    let stdout = std.bytes.Bytes.new()
+    let stderr = std.bytes.Bytes.new()
+    let stderr_len: u64 = 0
+    let out_done = false
+    let err_done = false
+    while !out_done || !err_done {
+        if stop.load(.Acquire) { return .Cancelled }
+        if !out_done {
+            let .Ok(n) = (try child.read_stdout_within(mut stdout, DRAIN_SLICE_NS)) else { return .Error(.EngineFailure) }
+            out_done = n == 0
+        }
+        if !err_done {
+            let .Ok(n) = (try child.read_stderr_within(mut stderr, DRAIN_SLICE_NS)) else { return .Error(.EngineFailure) }
+            err_done = n == 0
+            stderr_len += n
+            stderr.clear()
+        }
+        match stop_reason(stop.load(.Acquire), stdout.len(), stderr_len, false) {
+            .Continue => {}
+            .Cancelled => return .Cancelled
+            .Timeout | .OutputLimit => return .Error(.EngineFailure)
+        }
+    }
+    classify_output(exit, stdout.view_of(), false, false, false)
+}
+
+/// Piped children belong to a Windows Job Object. Abort also closes the group
+/// after a normal exit so a descendant cannot outlive the current attempt.
+priv fn run_hex(command: std.sys.Command, stop: std.sync.Atomic<bool>) -> sin_audios.transcription.Outcome
+    needs { std.sys.Process } {
+    if stop.load(.Acquire) { return .Cancelled }
+    let child = std.sys.spawn_io(command, std.sys.SpawnOptions.piped()) catch {
+        std.sys.IoError { .. } => return .Error(.EngineFailure)
+    }
+    defer std.sys.IoChild.abort(move child)
+    child.close_stdin()
+    loop {
+        if stop.load(.Acquire) { return .Cancelled }
+        match (try child.wait_within(WAIT_SLICE_NS)) {
+            .Ok(.None) => {}
+            .Ok(.Some(exit)) => return drain_hex(mut child, exit, stop)
+            .Err(error) => {
+                if stop_reason(stop.load(.Acquire), 0, 0, error.kind is .TimedOut) is .Cancelled { return .Cancelled }
+                return .Error(.EngineFailure)
+            }
+        }
+    }
+}
+
 /// Production `Transcriber` layer backed by the bundled Hex executable.
 ///
 /// Configuration is trusted and injected by bootstrap: an absolute path to the verified
@@ -99,9 +174,13 @@ priv fn classify_output(
 /// a temporary directory, and a non-zero timeout. Path validation confirms only local Windows
 /// drive path form and components; it cannot distinguish mapped network drives or reparse
 /// points, so bootstrap must verify locality and non-reparse paths. Paths are still revalidated
-/// by `build_command` before every spawn.
-pub layer Transcriber.Hex(move verified: std.sync.Mutex<sin_audios.engine.Engine>, move config: Config):
-    sin_audios.transcription.Transcriber needs { std.sys.Fs, std.sys.Process } {
+/// by `build_command` before every spawn. `stop` is polled while Hex runs; a stop aborts the
+/// whole child tree and returns `Cancelled`.
+pub layer Transcriber.Hex(
+    move verified: std.sync.Mutex<sin_audios.engine.Engine>,
+    move config: Config,
+    stop: view std.sync.Atomic<bool>,
+): sin_audios.transcription.Transcriber needs { std.sys.Fs, std.sys.Process } {
     fn transcribe(audio_path: str) -> sin_audios.transcription.Outcome {
         let command = match build_command(config, audio_path) {
             .Ok(command) => command
@@ -112,19 +191,10 @@ pub layer Transcriber.Hex(move verified: std.sync.Mutex<sin_audios.engine.Engine
             config.hex_path == engine.launcher() && config.root == engine.root() && engine.intact()
         }
         if !ready { return .Error(.EngineFailure) }
-        let output = std.sys.run_bytes(command, OUTPUT_LIMIT) catch {
-            std.sys.IoError { .. } => return .Error(.EngineFailure)
-        }
+        let outcome = run_hex(command, stop)
         let confirmed = verified.with { mut engine => engine.confirm_after_run() }
         if !confirmed { return .Error(.EngineFailure) }
-        let spawn_failed = output.spawn.is_some()
-        classify_output(
-            output.status,
-            output.stdout.view_of(),
-            output.truncated,
-            output.timed_out,
-            spawn_failed,
-        )
+        outcome
     }
 }
 

@@ -1,0 +1,194 @@
+namespace sin_audios.desktop
+
+priv fn queue_title(s: State) -> str {
+    match s.phase {
+        .Review => view_tr(s.spanish, "Listo para transcribir", "Ready to transcribe")
+        .AllExisting => view_tr(s.spanish, "No hay audios pendientes", "No pending audio files")
+        .Running => view_tr(s.spanish, "Transcribiendo", "Transcribing")
+        .Stopping => view_tr(s.spanish, "Deteniendo…", "Stopping…")
+        .Stopped => view_tr(s.spanish, "Transcripción detenida", "Transcription stopped")
+        .WriteError => view_tr(s.spanish, "No se pudo guardar el TXT", "Could not save the TXT")
+        .CleanupPending => view_tr(s.spanish, "TXT guardado", "TXT saved")
+        _ => view_tr(s.spanish, "Transcripción terminada", "Transcription complete")
+    }
+}
+
+priv fn queue_summary(s: State) -> str {
+    let skipped = s.queue.existing
+    match s.phase {
+        .AllExisting => view_tr(s.spanish, "Todos los audios ya tienen TXT. No se reemplazará ninguno.", "All audio files already have a TXT. None will be replaced.")
+        .Review if skipped > 0 => view_tr(s.spanish, "Pendientes: ${s.total}   ·   Se omitirán por tener TXT: ${skipped}", "Pending: ${s.total}   ·   Skipped because a TXT exists: ${skipped}")
+        .Review => view_tr(s.spanish, "Los TXT se guardarán en la subcarpeta Transcripciones.", "TXT files will be saved in the Transcripciones subfolder.")
+        .WriteError => view_tr(s.spanish, "Revisa el destino. Si apareció un TXT, vuelve a revisar la carpeta.", "Check the destination. If a TXT appeared, scan the folder again.")
+        .CleanupPending => view_tr(s.spanish, "No se pudo eliminar el archivo temporal. El TXT se conservó.", "Could not remove the temporary file. The TXT was kept.")
+        _ => {
+            let counts = view_tr(s.spanish,
+                "Guardados: ${s.saved}   ·   Sin voz: ${s.silence}   ·   Ilegibles: ${s.unreadable}",
+                "Saved: ${s.saved}   ·   No speech: ${s.silence}   ·   Unreadable: ${s.unreadable}")
+            if skipped == 0 { return counts }
+            view_tr(s.spanish, "${counts}   ·   Omitidos: ${skipped}", "${counts}   ·   Skipped: ${skipped}")
+        }
+    }
+}
+
+priv fn row_label(s: State, i: u64) -> str {
+    match s.queue.rows[i].status {
+        .Existing => view_tr(s.spanish, "Ya tiene TXT", "TXT exists")
+        .Saved => view_tr(s.spanish, "Guardado", "Saved")
+        .Silent => view_tr(s.spanish, "Sin voz", "No speech")
+        .Unreadable => view_tr(s.spanish, "Ilegible", "Unreadable")
+        .Pending if i == s.queue.next && s.phase == .Running => view_tr(s.spanish, "En proceso", "In progress")
+        .Pending if i == s.queue.next && s.phase == .WriteError => view_tr(s.spanish, "Sin guardar", "Not saved")
+        .Pending => view_tr(s.spanish, "Pendiente", "Pending")
+    }
+}
+
+/// Keep both the beginning and the extension visible. Fit to the active font
+/// rather than cutting at a byte offset or relying on a particular fallback.
+priv fn fit_name(mut v: ui.View<Msg>, name: str, font: ui.Font) -> str {
+    if v.measure_text(name, font) <= 432.0 { return name.clone() }
+    let end = name.len()
+    for _ in 0..12 {
+        if end == 0 { break }
+        end = std.text.prev_grapheme(name, end)
+    }
+    let suffix = name[end..name.len()]
+    let fitted = "…${suffix}"
+    if v.measure_text(fitted, font) > 432.0 { return "…" }
+    let cuts: Vec<u64> = [0]
+    let prefix: u64 = 0
+    while prefix < end {
+        prefix = std.text.next_grapheme(name, prefix)
+        cuts.push(prefix)
+    }
+    let low: u64 = 0
+    let high = cuts.len()
+    while low + 1 < high {
+        let mid = low + (high - low) / 2
+        let candidate = "${name[0..cuts[mid]]}…${suffix}"
+        if v.measure_text(candidate, font) <= 432.0 {
+            fitted = candidate
+            low = mid
+        } else { high = mid }
+    }
+    fitted
+}
+
+priv fn view_queue_row(mut v: ui.View<Msg>, s: State, i: u64) {
+    let row = s.queue.rows[i]
+    let active = i == s.queue.next && (s.phase == .Running || s.phase == .WriteError)
+    let tint = if active || row.status == .Unreadable { view_color_pink() } else { view_color_lime() }
+    let name_font = ui.Font.sized(15.0, FACE_ACTION)
+    let txt_font = ui.Font.sized(12.0, FACE_COUNT)
+    let ink = v.style(ui.Style.plain().with_font(name_font).with_color(view_color_lime()))
+    let detail = v.style(ui.Style.plain().with_font(txt_font).with_color(view_color_notice_bg()))
+    let status = v.style(view_ink(13.0, FACE_ACTION, tint))
+    v.row("file-${i}", ui.Box { h: ui.Sizing.fixed(50.0), align: .Center, gap: 12.0 }) { mut v =>
+        let dot = v.style(ui.Style.plain().with_radius(4.0).with_bg(tint))
+        v.rect("marker", ui.Box { w: ui.Sizing.fixed(8.0), h: ui.Sizing.fixed(8.0), style: dot })
+        v.decorative()
+        v.col("names", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+            let name = fit_name(mut v, row.audio, name_font)
+            v.text("audio", name, ink)
+            v.describe_label(row.audio)
+            if row.status != .Silent && row.status != .Unreadable {
+                let txt = fit_name(mut v, row.txt, txt_font)
+                v.text("target", txt, detail)
+                v.describe_label(row.txt)
+            }
+        }
+        v.text("status", row_label(s, i), status)
+    }
+}
+
+/// One segment per pending audio, grouped above 32 to keep layout work bounded.
+priv fn view_batch_meter(mut v: ui.View<Msg>, s: State) {
+    if s.total == 0 { return }
+    let n = std.num.min(s.total, 32u64)
+    let done = completed(s)
+    let on = v.style(ui.Style.plain().with_bg(view_color_lime()).with_radius(3.0))
+    let off = v.style(ui.Style.plain().with_bg(view_color_panel()).with_radius(3.0))
+    v.row("meter", ui.Box { h: ui.Sizing.fixed(8.0), gap: 4.0 }) { mut v =>
+        for i in 0..n {
+            let color = if (i + 1) * s.total <= done * n { on } else { off }
+            v.rect("part-${i}", ui.Box { w: .Fill, h: .Fill, style: color })
+            v.decorative()
+        }
+    }
+    v.describe_range(done.to_f32(), 0.0, s.total.to_f32())
+}
+
+priv fn view_pages(mut v: ui.View<Msg>, s: State) {
+    let last = last_page(s.queue)
+    if last == 0 { return }
+    let page = s.queue.page
+    let label = v.style(view_ink(13.0, FACE_COUNT, view_color_lime()))
+    let button = v.style(view_button_style(view_color_panel(), view_color_lime()).with_pad_xy(12.0, 4.0))
+    v.row("pages", ui.Box { h: ui.Sizing.fixed(32.0), gap: 12.0, align: .Center }) { mut v =>
+        v.text("page", "${page + 1} / ${last + 1}", label)
+        v.space()
+        if s.phase == .Running && !s.queue.follow {
+            v.button_box("current", view_tr(s.spanish, "Ver actual", "Show current"), .Hug, .Fill, button, .FollowCurrent)
+        }
+        if page > 0 { v.button_box("prev", view_tr(s.spanish, "Anterior", "Previous"), .Hug, .Fill, button, .PreviousPage) }
+        if page < last { v.button_box("next", view_tr(s.spanish, "Siguiente", "Next"), .Hug, .Fill, button, .NextPage) }
+    }
+}
+
+priv fn view_queue_actions(mut v: ui.View<Msg>, s: State) {
+    if s.phase == .Stopping { return }
+    v.row("actions", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        if s.phase == .Review {
+            view_primary_button(mut v, "start", view_tr(s.spanish, "Iniciar", "Start"), .Start)
+        }
+        if s.phase == .Review || s.phase == .AllExisting {
+            view_secondary_button(mut v, "change", view_tr(s.spanish, "Cambiar carpeta", "Change folder"), .ChooseFolder)
+        } else if s.phase == .Running {
+            view_secondary_button(mut v, "stop", view_tr(s.spanish, "Detener", "Stop"), .Stop)
+        } else {
+            if can_resume(s) {
+                let label = if s.phase == .WriteError {
+                    view_tr(s.spanish, "Reintentar", "Retry")
+                } else { view_tr(s.spanish, "Reanudar", "Resume") }
+                view_primary_button(mut v, "resume", label, .Resume)
+            }
+            if s.phase == .WriteError {
+                view_secondary_button(mut v, "rescan", view_tr(s.spanish, "Revisar carpeta", "Scan folder again"), .Rescan)
+            }
+            view_secondary_button(mut v, "back", view_tr(s.spanish, "Volver al inicio", "Back to home"), .Back)
+        }
+    }
+}
+
+priv fn view_queue(mut v: ui.View<Msg>, s: State) {
+    let start = s.queue.page * PAGE_SIZE
+    let end = std.num.min(start + PAGE_SIZE, s.queue.rows.len())
+    let panel = v.style(ui.Style.plain().with_bg(view_color_panel()).with_radius(8.0))
+    let count = v.style(view_ink(16.0, FACE_COUNT, view_color_pink()))
+    v.col("queue", ui.Box { gap: 12.0 }) { mut v =>
+        v.row("heading", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+            view_title(mut v, queue_title(s))
+            if s.phase != .Review && s.phase != .AllExisting {
+                v.text("count", "${completed(s)} / ${s.total}", count)
+            }
+        }
+        if s.phase == .Review || s.phase == .AllExisting {
+            let font = ui.Font.sized(14.0, FACE_COUNT)
+            let ink = v.style(ui.Style.plain().with_font(font).with_color(view_color_notice_bg()))
+            let folder = fit_name(mut v, s.folder, font)
+            let files = s.queue.rows.len()
+            v.row("folder", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.text("location", folder, ink)
+                v.text("count", view_tr(s.spanish, "Audios: ${files}", "Audio files: ${files}"), count)
+            }
+        }
+        view_paragraph(mut v, queue_summary(s))
+        v.describe_live_polite()
+        if s.phase != .Review { view_batch_meter(mut v, s) }
+        v.col("files", ui.Box { style: panel, h: ui.Sizing.fixed(216.0), pad: ui.Insets.xy(16.0, 8.0) }) { mut v =>
+            for i in start..end { view_queue_row(mut v, s, i) }
+        }
+        view_pages(mut v, s)
+        view_queue_actions(mut v, s)
+    }
+}

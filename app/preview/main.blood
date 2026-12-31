@@ -1,0 +1,7 @@
+namespace sin_audios.preview
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        sin_audios.desktop.preview()
+    }
+}

@@ -1,0 +1,114 @@
+namespace sin_audios.desktop
+
+priv fn queue_fixture(audio: str, txt: str, exists: bool) -> sin_audios.audio_scan.Row {
+    let path = "C:\\Demo\\Transcripciones\\${txt}"
+    let target: sin_audios.txt_writer.Target = if exists {
+        .Existing(sin_audios.txt_writer.Stamp {
+            path: path.clone(), dev: 7, inode: 42, inode_hi: 0, len: 30,
+            modified: std.time.Timestamp { ns: 1 }, changed: std.time.Timestamp { ns: 1 },
+        })
+    } else { .Missing }
+    sin_audios.audio_scan.Row { audio: "C:\\Demo\\${audio}", txt: path, target }
+}
+
+test "mixed review skips existing outputs without replanning collisions or leaking paths" {
+    let review = sin_audios.audio_scan.Review {
+        rows: [
+            queue_fixture("a.ogg", "a.txt", true),
+            queue_fixture("a.opus", "a-opus.txt", false),
+            queue_fixture("b.wav", "b.txt", true),
+            queue_fixture("c.mp3", "c.txt", false),
+        ],
+        existing_txt: 2,
+    }
+    let pending: Option<sin_audios.job.Job> = .None
+    let s = State { phase: .Scanning }
+    apply(mut s, review_pending(move review, 1, mut pending))
+    assert pending is .Some(job) && job.progress().total == 2 && job.progress().index == 0
+    assert s.phase == .Review && s.total == 2 && s.queue.existing == 2
+    assert s.queue.rows.len() == 4 && s.queue.next == 1
+    assert s.queue.rows[1].audio == "a.opus" && s.queue.rows[1].txt == "a-opus.txt"
+    assert s.queue.rows[0].status == .Existing && s.queue.rows[2].status == .Existing
+    assert command(mut s, .Start) is .Some(.Start)
+    apply(mut s, .Counts(sin_audios.batch.Progress { total: 2, index: 1, saved: 1, no_speech: 0, unreadable: 0 }))
+    assert s.queue.next == 3 && s.queue.rows[1].status == .Saved
+    assert row_label(s, 3) == "En proceso"
+    apply(mut s, .Counts(sin_audios.batch.Progress { total: 2, index: 2, saved: 1, no_speech: 1, unreadable: 0 }))
+    apply(mut s, .PhaseChanged(.Finished))
+    assert s.queue.rows[3].status == .Silent && s.queue.next == 4
+    assert completed(s) == 2 && queue_summary(s).contains("Omitidos: 2")
+    assert command(mut s, .Back) is .Some(.Discard)
+    assert s.queue.rows.is_empty() && s.total == 0 && s.saved == 0
+    assert command(mut s, .Back) is .None && command(mut s, .Resume) is .None
+}
+
+test "all existing outputs discard an earlier job and cannot start Hex" {
+    let pending: Option<sin_audios.job.Job> = .None
+    let before = sin_audios.audio_scan.Review { rows: [queue_fixture("a.ogg", "a.txt", false)], existing_txt: 0 }
+    let s = State {}
+    apply(mut s, review_pending(move before, 1, mut pending))
+    assert pending.is_some() && s.phase == .Review
+    let existing = sin_audios.audio_scan.Review { rows: [queue_fixture("a.ogg", "a.txt", true)], existing_txt: 1 }
+    apply(mut s, review_pending(move existing, 2, mut pending))
+    assert pending.is_none() && s.phase == .AllExisting && s.total == 0
+    assert s.queue.rows.len() == 1 && s.queue.next == 1
+    assert command(mut s, .Start) is .None && command(mut s, .Resume) is .None
+    assert command(mut s, .ChooseFolder) is .None && s.picking
+    let _ = command(mut s, .PickerCancelled)
+    assert s.phase == .AllExisting && !s.picking
+}
+
+test "unsafe or inconsistent reviews are not treated as safe skips" {
+    let pending: Option<sin_audios.job.Job> = .None
+    let bad = sin_audios.audio_scan.Review { rows: [queue_fixture("a.mp3", "a.txt", true)], existing_txt: 0 }
+    assert review_pending(move bad, 1, mut pending) is .PhaseChanged(.InvalidFolder)
+    let row = queue_fixture("a.mp3", "a.txt", true)
+    row.txt = "C:\\Demo\\Transcripciones\\another.txt"
+    let stale = sin_audios.audio_scan.Review { rows: [row], existing_txt: 1 }
+    assert review_pending(move stale, 2, mut pending) is .PhaseChanged(.InvalidFolder)
+    let link = queue_fixture("b.mp3", "b.txt", false)
+    link.target = .Unsafe
+    let unsafe = sin_audios.audio_scan.Review { rows: [link], existing_txt: 0 }
+    assert review_pending(move unsafe, 3, mut pending) is .PhaseChanged(.InvalidFolder)
+    assert pending.is_none()
+}
+
+test "paging follows work until manual navigation and ignores repeated progress on retry" {
+    let s = State {}
+    apply(mut s, listing(9))
+    assert last_page(s.queue) == 2
+    let _ = command(mut s, .NextPage)
+    assert s.queue.page == 1
+    assert command(mut s, .Start) is .Some(.Start)
+    assert s.queue.page == 0
+    for i in 1..=4 {
+        let snapshot = sin_audios.batch.Progress { total: 9, index: i, saved: 0, no_speech: 0, unreadable: i }
+        apply(mut s, .Counts(snapshot))
+        apply(mut s, .Counts(snapshot))
+    }
+    assert s.queue.page == 1 && s.queue.next == 4 && s.unreadable == 4
+    assert s.queue.rows[3].status == .Unreadable && s.queue.rows[4].status == .Pending
+    let _ = command(mut s, .PreviousPage)
+    assert s.queue.page == 0 && !s.queue.follow
+    let _ = command(mut s, .FollowCurrent)
+    assert s.queue.page == 1 && s.queue.follow
+    apply(mut s, .PhaseChanged(.WriteError))
+    assert row_label(s, 4) == "Sin guardar"
+    assert command(mut s, .Resume) is .Some(.Resume)
+    assert s.queue.next == 4 && s.queue.rows[4].status == .Pending
+}
+
+test "rescan after a write conflict forgets approval and needs a fresh Start" {
+    let s = State { spanish: false, folder: "C:\\Demo" }
+    apply(mut s, listing(3))
+    assert command(mut s, .Rescan) is .None
+    assert command(mut s, .Start) is .Some(.Start)
+    assert command(mut s, .Rescan) is .None
+    apply(mut s, .PhaseChanged(.WriteError))
+    assert command(mut s, .Rescan) is .Some(.Scan(folder)) && folder == "C:\\Demo"
+    assert s.phase == .Scanning && s.queue.rows.is_empty() && s.total == 0 && !s.spanish
+    assert command(mut s, .Start) is .None && command(mut s, .Resume) is .None
+    apply(mut s, listing(2))
+    assert s.phase == .Review && s.total == 2 && command(mut s, .Resume) is .None
+    assert command(mut s, .Start) is .Some(.Start)
+}

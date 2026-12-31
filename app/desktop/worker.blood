@@ -98,7 +98,7 @@ priv fn run_batch(
         timeout_ns: 1_800_000_000_000,
     }
     let verified = std.sync.Mutex.new(move engine)
-    provide { sin_audios.hex_process.Transcriber.Hex(move verified, move config) } {
+    provide { sin_audios.hex_process.Transcriber.Hex(move verified, move config, stop) } {
         loop {
             let step = job.step(stop)
             if updates.send(.Counts(job.progress())) is .Err(_) { return .PhaseChanged(.Stopped) }
@@ -115,14 +115,25 @@ priv fn run_batch(
 }
 
 priv fn review_folder(folder: str, generation: u64, mut pending: Option<sin_audios.job.Job>) -> Update needs { std.sys.Fs } {
+    let .Ok(review) = sin_audios.audio_scan.scan(folder) else {
+        pending = .None
+        return .PhaseChanged(.InvalidFolder)
+    }
+    review_pending(move review, generation, mut pending)
+}
+
+/// Existing targets stay in the UI but can never reach the transcriber or writer.
+priv fn review_pending(
+    move review: sin_audios.audio_scan.Review, generation: u64, mut pending: Option<sin_audios.job.Job>,
+) -> Update {
     pending = .None
-    let .Ok(review) = sin_audios.audio_scan.scan(folder) else { return .PhaseChanged(.InvalidFolder) }
-    let total = review.rows.len()
-    if total == 0 { return .Reviewed(0) }
-    if review.existing_txt != 0 { return .PhaseChanged(.Conflicts) }
+    let .Some(queue) = queue_for(review) else { return .PhaseChanged(.InvalidFolder) }
+    review.rows.retain { row => row.target is .Missing }
+    review.existing_txt = 0
+    if review.rows.is_empty() { return .Reviewed(queue) }
     pending = sin_audios.job.Job.new(move review, generation)
     if pending.is_none() { return .PhaseChanged(.InvalidFolder) }
-    .Reviewed(total)
+    .Reviewed(queue)
 }
 
 /// Keep the reviewed rows across interruptions, including failed setup before the first row.
@@ -146,6 +157,10 @@ priv fn work(
         let request = requests.recv() catch { std.sync.ChannelClosed {} => return }
         if requests.is_closed() { return }
         let update: Update = match move request {
+            .Discard => {
+                pending = .None
+                continue
+            }
             .Check => after_setup(setup(launch.exe), pending.is_some())
             .Download(plan) => after_setup(download(launch.exe, plan, stop, received), pending.is_some())
             .Scan(folder) => {
@@ -154,6 +169,6 @@ priv fn work(
             }
             .Start | .Resume => run_pending(launch, mut pending, stop, updates)
         }
-        if updates.send(update) is .Err(_) { return }
+        if updates.send(move update) is .Err(_) { return }
     }
 }

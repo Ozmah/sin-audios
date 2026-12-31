@@ -1,0 +1,3 @@
+# The portable packer verifies the original font and license bytes.
+assets/fonts/*.ttf binary
+assets/fonts/*-OFL.txt -text

@@ -188,3 +188,17 @@ test "output limit admits 16 MiB text with worst-case JSON escaping" {
     assert OUTPUT_LIMIT > 16_777_216
     assert OUTPUT_LIMIT >= 100_663_296
 }
+
+test "cancellation takes precedence over limits and total timeout" {
+    assert stop_reason(true, 0, 0, false) is .Cancelled
+    assert stop_reason(true, OUTPUT_LIMIT + 1, 0, false) is .Cancelled
+    assert stop_reason(true, 0, OUTPUT_LIMIT + 1, true) is .Cancelled
+}
+
+test "output limits apply independently to stdout and stderr" {
+    assert stop_reason(false, OUTPUT_LIMIT, OUTPUT_LIMIT, false) is .Continue
+    assert stop_reason(false, OUTPUT_LIMIT + 1, 0, false) is .OutputLimit
+    assert stop_reason(false, 0, OUTPUT_LIMIT + 1, false) is .OutputLimit
+    assert stop_reason(false, OUTPUT_LIMIT, OUTPUT_LIMIT + 1, false) is .OutputLimit
+    assert stop_reason(false, 0, 0, true) is .Timeout
+}

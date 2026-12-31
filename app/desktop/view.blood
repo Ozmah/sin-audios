@@ -1,0 +1,186 @@
+namespace sin_audios.desktop
+
+/// Renders one frame of the sin-audios desktop window for `s`.
+pub fn draw(_id: u64, s: State, mut v: ui.View<Msg>) {
+    let page = v.style(ui.Style.plain().with_bg(view_color_page()).with_color(view_color_lime()))
+    v.col("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill, style: page }) { mut v =>
+        view_header(mut v, s.spanish)
+        view_divider(mut v, "header-rule")
+        v.col("main", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill, align: ui.Align.Center, justify: ui.Justify.Center }) { mut v =>
+            v.col("content", ui.Box { w: ui.Sizing.fixed(640.0), h: ui.Sizing.Hug, gap: 16.0 }) { mut v =>
+                view_phase(mut v, s)
+                if s.picker_failed {
+                    v.col("picker-error", ui.Box {}) { mut v =>
+                        view_notice(mut v, view_tr(s.spanish, "No se pudo seleccionar la carpeta. Inténtalo de nuevo con una carpeta local.", "Could not select the folder. Try again with a local folder."))
+                    }
+                    v.describe_live_polite()
+                }
+            }
+        }
+        view_divider(mut v, "footer-rule")
+        view_footer(mut v, s.spanish)
+    }
+}
+
+priv fn view_title(mut v: ui.View<Msg>, content: str) {
+    let ink = v.style(view_ink(28.0, FACE_HEADING, view_color_lime()))
+    v.text_box("title", content, ui.Sizing.Fill, ui.Sizing.Hug, ink)
+    v.describe_heading()
+}
+
+priv fn view_paragraph(mut v: ui.View<Msg>, content: str) {
+    let ink = v.style(view_ink(15.0, FACE_BODY, view_color_lime()))
+    v.text_box("body", content, ui.Sizing.Fill, ui.Sizing.Hug, ink)
+}
+
+priv fn view_notice(mut v: ui.View<Msg>, content: str) {
+    let box = v.style(ui.Style.plain().with_bg(view_color_notice_bg()).with_radius(8.0))
+    let ink = v.style(view_ink(15.0, FACE_BODY, view_color_notice_ink()))
+    v.col("notice", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, style: box, pad: ui.Insets.all(16.0) }) { mut v =>
+        v.text_box("text", content, ui.Sizing.Fill, ui.Sizing.Hug, ink)
+    }
+}
+
+priv fn view_panel_row(mut v: ui.View<Msg>, key: str, label: str, value: str) {
+    let ink = v.style(view_ink(13.0, FACE_BODY, view_color_lime()))
+    let counter = v.style(view_ink(13.0, FACE_COUNT, view_color_lime()))
+    v.row(key, ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, gap: 16.0, align: ui.Align.Center, justify: ui.Justify.SpaceBetween }) { mut v =>
+        v.text("label", label, ink)
+        v.text("value", value, counter)
+    }
+}
+
+priv fn view_primary_button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
+    let st = v.style(view_button_style(view_color_pink(), view_color_panel()))
+    v.button_box(key, label, ui.Sizing.Hug, ui.Sizing.fixed(44.0), st, move msg)
+}
+
+priv fn view_secondary_button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
+    let st = v.style(view_button_style(view_color_page(), view_color_lime()).with_border(1.0, view_color_pink()).with_hover_bg(view_color_panel()))
+    v.button_box(key, label, ui.Sizing.Hug, ui.Sizing.fixed(44.0), st, move msg)
+}
+
+priv fn download_notice(spanish: bool, reason: sin_audios.model_download.Failure) -> str {
+    match reason {
+        .NotAuthorized => view_tr(spanish, "La descarga requiere tu autorización.", "The download requires your approval.")
+        .InvalidExecutable => view_tr(spanish, "No se pudo verificar la ubicación de la aplicación.", "Could not verify the app location.")
+        .UnsafeDirectory => view_tr(spanish, "No se pudo validar la carpeta de modelos.", "Could not validate the models folder.")
+        .DirectoryFailed => view_tr(spanish, "No se pudo crear la carpeta de modelos.", "Could not create the models folder.")
+        .UnsafeTarget => view_tr(spanish, "No se pudo validar el archivo de destino.", "Could not validate the destination file.")
+        .Network => view_tr(spanish, "Falló la conexión durante la descarga.", "The connection failed during download.")
+        .RedirectRejected => view_tr(spanish, "Se rechazó una redirección de la descarga.", "A download redirect was rejected.")
+        .InvalidResponse => view_tr(spanish, "El servidor devolvió una respuesta no válida.", "The server returned an invalid response.")
+        .WriteFailed => view_tr(spanish, "No se pudo escribir el archivo temporal.", "Could not write the temporary file.")
+        .VerificationFailed => view_tr(spanish, "No se pudo verificar el modelo descargado.", "Could not verify the downloaded model.")
+        .PublishFailed => view_tr(spanish, "No se pudo instalar el modelo verificado.", "Could not install the verified model.")
+        .CleanupPending => view_tr(spanish, "No se pudo eliminar el archivo temporal de forma segura.", "Could not safely remove the temporary file.")
+    }
+}
+
+/// Decimal MB to two places for the pinned model sizes and progress counter.
+priv fn download_size(bytes: u64) -> str {
+    let hundredths = (bytes + 5_000) / 10_000
+    let whole = hundredths / 100
+    let fraction = hundredths % 100
+    if fraction < 10 { "${whole}.0${fraction} MB" } else { "${whole}.${fraction} MB" }
+}
+
+priv fn download_title(spanish: bool, plan: sin_audios.models.DownloadPlan, received: u64) -> str {
+    if received >= plan.size() {
+        return view_tr(spanish, "Verificando los modelos…", "Verifying models…")
+    }
+    if plan == .Both && received == plan.first().size() {
+        return view_tr(spanish, "Verificando Parakeet v3…", "Verifying Parakeet v3…")
+    }
+    let name = if plan == .Silero || received > plan.first().size() { "Silero VAD" } else { "Parakeet v3" }
+    view_tr(spanish, "Descargando ${name}", "Downloading ${name}")
+}
+
+priv fn view_phase(mut v: ui.View<Msg>, s: State) {
+    match s.phase {
+        .Checking => {
+            view_title(mut v, view_tr(s.spanish, "Comprobando", "Checking"))
+            view_paragraph(mut v, view_tr(s.spanish, "Verificando el motor y los modelos locales…", "Checking the engine and local models…"))
+        }
+        .BundleError | .EngineError => {
+            view_title(mut v, view_tr(s.spanish, "Error del motor", "Engine error"))
+            if s.phase == .BundleError {
+                view_notice(mut v, view_tr(s.spanish, "No se pudo preparar Hex. Comprueba el espacio y los permisos de escritura de la carpeta de la aplicación.", "Could not prepare Hex. Check free space and write access to the app folder."))
+            } else {
+                view_notice(mut v, view_tr(s.spanish, "Falló la verificación o la ejecución del motor.", "The engine failed verification or execution."))
+            }
+            v.row("actions", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, gap: 10.0, align: ui.Align.Center }) { mut v =>
+                view_primary_button(mut v, "retry", view_tr(s.spanish, "Reintentar", "Retry"), Msg.Retry)
+            }
+        }
+        .ModelError | .DownloadError(_) => {
+            if s.phase is .DownloadError(reason) {
+                view_title(mut v, view_tr(s.spanish, "Error de descarga", "Download error"))
+                view_notice(mut v, download_notice(s.spanish, reason))
+            } else {
+                view_title(mut v, view_tr(s.spanish, "Error de modelos", "Model error"))
+                view_notice(mut v, view_tr(s.spanish, "No se pudieron verificar los modelos locales.", "Local models could not be verified."))
+            }
+            v.row("actions", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, gap: 10.0, align: ui.Align.Center }) { mut v =>
+                view_primary_button(mut v, "retry", view_tr(s.spanish, "Reintentar", "Retry"), Msg.Retry)
+            }
+        }
+        .NeedDownload(plan) => view_download_offer(mut v, s.spanish, plan)
+        .Downloading(plan) => view_download_progress(mut v, s.spanish, plan, s.received)
+        .Home | .Empty => view_home(mut v, s.spanish, s.phase == .Empty)
+        .Scanning => {
+            view_title(mut v, view_tr(s.spanish, "Escaneando", "Scanning"))
+            view_paragraph(mut v, view_tr(s.spanish, "Revisando la carpeta…", "Checking the folder…"))
+        }
+        .InvalidFolder => {
+            view_title(mut v, view_tr(s.spanish, "Carpeta no válida", "Invalid folder"))
+            view_notice(mut v, view_tr(s.spanish, "No se pudo revisar la carpeta. Elige otra carpeta local.", "Could not scan the folder. Choose another local folder."))
+            view_choose_folder(mut v, s.spanish, true)
+        }
+        .Stopping if s.stopping_download => {
+            view_title(mut v, view_tr(s.spanish, "Deteniendo", "Stopping"))
+            view_paragraph(mut v, view_tr(s.spanish, "Cancelando la descarga…", "Cancelling download…"))
+        }
+        .AllExisting | .Review | .Running | .Stopping | .Stopped | .WriteError | .CleanupPending | .Finished => view_queue(mut v, s)
+    }
+}
+
+priv fn view_tr(spanish: bool, es: str, en: str) -> str {
+    if spanish {
+        es.clone()
+    } else {
+        en.clone()
+    }
+}
+
+priv fn view_ink(pt: f32, face: u8, color: ui.Color) -> ui.Style {
+    ui.Style.plain().with_color(color).with_font(ui.Font.sized(pt, face))
+}
+
+priv fn view_button_style(bg: ui.Color, ink: ui.Color) -> ui.Style {
+    ui.Style.plain().with_bg(bg).with_color(ink).with_radius(8.0).with_pad_xy(20.0, 10.0).with_font(ui.Font.aligned(15.0, FACE_ACTION, .Center)).with_pressed_opacity(0.82)
+}
+
+priv fn view_color_page() -> ui.Color {
+    ui.Color.srgb(0, 28, 61, 1.0)
+}
+
+priv fn view_color_lime() -> ui.Color {
+    ui.Color.srgb(216, 248, 120, 1.0)
+}
+
+priv fn view_color_panel() -> ui.Color {
+    ui.Color.srgb(51, 34, 119, 1.0)
+}
+
+priv fn view_color_pink() -> ui.Color {
+    ui.Color.srgb(228, 124, 184, 1.0)
+}
+
+priv fn view_color_notice_bg() -> ui.Color {
+    ui.Color.srgb(240, 239, 235, 1.0)
+}
+
+priv fn view_color_notice_ink() -> ui.Color {
+    ui.Color.srgb(148, 72, 176, 1.0)
+}

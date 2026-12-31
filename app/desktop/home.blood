@@ -1,0 +1,58 @@
+namespace sin_audios.desktop
+
+priv fn view_choose_folder(mut v: ui.View<Msg>, spanish: bool, another: bool) {
+    let label = if another {
+        view_tr(spanish, "Elegir otra carpeta", "Choose another folder")
+    } else {
+        view_tr(spanish, "Elegir carpeta", "Choose folder")
+    }
+    let fill = v.style(ui.Style.plain().with_bg(view_color_pink()).with_radius(8.0).with_hover_opacity(0.94).with_pressed_opacity(0.82))
+    let ink = v.style(view_ink(15.0, FACE_ACTION, view_color_panel()))
+    v.row("choose-folder", ui.Box { w: .Hug, h: ui.Sizing.fixed(46.0), gap: 10.0, pad: ui.Insets.xy(20.0, 0.0), align: .Center, style: fill }) { mut v =>
+        v.canvas_static("folder-icon", ui.Size.new(20.0, 20.0), paint_folder)
+        v.decorative()
+        v.text("label", label, ink)
+    }
+    v.on_click(.ChooseFolder)
+    v.describe_label(label)
+}
+
+priv fn view_home(mut v: ui.View<Msg>, spanish: bool, empty: bool) {
+    let title = if empty {
+        view_tr(spanish, "No encontramos audios", "No audio files found")
+    } else {
+        view_tr(spanish, "Transcribe una carpeta", "Transcribe a folder")
+    }
+    let line_one = if empty {
+        view_tr(spanish, "Revisa que los audios estén directamente en la carpeta.", "Make sure the audio files are directly in the folder.")
+    } else {
+        view_tr(spanish, "Elige la carpeta con tus audios. Cada transcripción", "Choose a folder of audio files. Each transcript")
+    }
+    let heading = v.style(view_ink(28.0, FACE_HEADING, view_color_lime()))
+    let body = v.style(view_ink(15.0, FACE_BODY, view_color_lime()))
+    v.col("home", ui.Box { align: .Center, pad: ui.Insets { bottom: 8.0 } }) { mut v =>
+        if empty {
+            v.canvas_static("empty", ui.Size.new(292.0, 84.0), paint_empty)
+        } else {
+            v.canvas_static("wave", ui.Size.new(448.0, 124.0), paint_wave)
+        }
+        v.decorative()
+        v.spacer("art-gap", .Hug, ui.Sizing.fixed(32.0))
+        v.text("title", title, heading)
+        v.spacer("title-gap", .Hug, ui.Sizing.fixed(12.0))
+        v.col("description", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            v.text("first", line_one, body)
+            if empty {
+                v.text("second", view_tr(spanish, "No se revisan las subcarpetas.", "Subfolders aren’t scanned."), body)
+            } else {
+                let emphasis = v.style(view_ink(15.0, FACE_ACTION, view_color_lime()))
+                v.row("second", ui.Box { w: .Hug, align: .Baseline, gap: 4.0 }) { mut v =>
+                    v.text("output", view_tr(spanish, "se guardará en un TXT en", "gets its own text file in"), body)
+                    v.text("destination", "Transcripciones.", emphasis)
+                }
+            }
+        }
+        v.spacer("action-gap", .Hug, ui.Sizing.fixed(26.0))
+        view_choose_folder(mut v, spanish, empty)
+    }
+}

@@ -9,6 +9,13 @@ fail() {
   exit 1
 }
 
+# Discover every unit source in the workspace, including new subdirectories.
+# Never ask Blood to select a host namespace.
+sources=()
+for file in {app,bundle,pack}/**/*.blood; do
+  [[ $file == */tests/integration/* ]] || sources+=("$file")
+done
+
 # Derive the inventory from declarations, not from what the compiler selected.
 # A new declaration format must be reviewed instead of silently dropping tests.
 inventory=$(awk '
@@ -22,7 +29,7 @@ inventory=$(awk '
     split($0, fields, "\"")
     print ns "." fields[2]
   }
-' main.blood src/**/*.blood | sort)
+' "${sources[@]}" | sort)
 [[ -n "$inventory" ]] || fail "No unit tests found"
 namespaces=$(cut -d. -f1,2 <<< "$inventory" | sort -u)
 

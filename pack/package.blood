@@ -1,0 +1,16 @@
+Package {
+    name: "sin_audios.pack"
+    version: "0.0.11"
+    entry: "sin_audios.pack.main"
+    deps: [Dep { name: "sin_audios.bundle", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: [
+            "BeginUpdateResourceW",
+            "EndUpdateResourceW",
+            "FreeLibrary",
+            "LoadLibraryExW",
+            "UpdateResourceW",
+        ]
+        windows: Link { libs: ["kernel32"] }
+    }
+}

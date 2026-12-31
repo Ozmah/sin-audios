@@ -2,13 +2,37 @@ namespace sin_audios.engine
 
 /// One manifest for the build-time packer and runtime extraction. IDs are
 /// integer resource names (MAKEINTRESOURCE), never paths supplied by the PE.
-priv const RT_RCDATA: u64 = 10
+pub const RT_RCDATA: u64 = 10
 
-priv struct Asset {
-    id: u64
-    name: str
-    size: u64
-    sha256: str
+pub struct Asset {
+    pub id: u64
+    pub name: str
+    pub size: u64
+    priv sha256: str
+}
+
+pub fn matches_asset(asset: Asset, data: [u8]) -> bool {
+    data.len() == asset.size && std.enc.hex_32(std.crypto.sha256(data)) == asset.sha256
+}
+
+/// The packer consumes this exact inventory, never a directory listing.
+pub fn resources() -> Vec<Asset> {
+    let assets = font_assets()
+    assets.append_move(notices())
+    assets.push(launcher_asset())
+    assets.push(binary_asset())
+    assets
+}
+
+/// Require an unused extraction tree for the post-build readback.
+pub fn clean_layout(root: str) -> bool needs { std.sys.Fs } {
+    sin_audios.directories.inspect(engine_path(root, ENGINE_DIR_NAME)) == .Missing &&
+        sin_audios.directories.inspect(engine_path(root, FONT_DIR_NAME)) == .Missing
+}
+
+/// The caller holds a data-only mapping open until both extractors finish.
+pub fn verify_extraction(module: u64, exe: str) -> bool needs { Bundle, std.sys.Fs } {
+    module != 0 && prepare_fonts_from(module, exe).is_some() && prepare_from(module, exe).is_some()
 }
 
 priv fn launcher_asset() -> Asset {

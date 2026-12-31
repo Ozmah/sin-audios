@@ -1,0 +1,7 @@
+namespace sin_audios.fonts
+
+/// File names shared by the resource manifest and the two desktop entries.
+pub const SORA_SEMIBOLD: str = "Sora-SemiBold.ttf"
+pub const ONEST_REGULAR: str = "Onest-Regular.ttf"
+pub const ONEST_SEMIBOLD: str = "Onest-SemiBold.ttf"
+pub const PLEX_MEDIUM: str = "IBMPlexMono-Medium.ttf"

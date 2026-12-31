@@ -1,0 +1,198 @@
+namespace sin_audios.desktop
+
+// Inner width of the 640 pt content column minus the panel's 18 pt padding on both sides.
+priv const DOWNLOAD_BAR_WIDTH: f32 = 604.0
+
+@derive(Copy, Eq)
+priv enum DownloadStage {
+    Waiting
+    Downloading
+    Verifying
+    Done
+}
+
+@derive(Copy, Eq)
+priv struct DownloadProgress {
+    received: u64
+    total: u64
+    stage: DownloadStage
+}
+
+priv fn download_includes(plan: sin_audios.models.DownloadPlan, model: sin_audios.models.Model) -> bool {
+    match model {
+        .Parakeet => plan != .Silero
+        .Silero => plan != .Parakeet
+    }
+}
+
+priv fn download_model_name(model: sin_audios.models.Model) -> str {
+    match model {
+        .Parakeet => "Parakeet v3"
+        .Silero => "Silero VAD"
+    }
+}
+
+/// Maps the global transfer counter onto the requested model without inventing bytes.
+priv fn download_model_progress(
+    plan: sin_audios.models.DownloadPlan, model: sin_audios.models.Model, received: u64,
+) -> DownloadProgress {
+    let total = model.size()
+    if !download_includes(plan, model) {
+        return DownloadProgress { received: 0, total, stage: .Waiting }
+    }
+    if plan == .Both && model == .Silero {
+        let first = sin_audios.models.Model.Parakeet.size()
+        if received <= first {
+            return DownloadProgress { received: 0, total, stage: .Waiting }
+        }
+        let local = received - first
+        if local >= total {
+            return DownloadProgress { received: total, total, stage: .Verifying }
+        }
+        return DownloadProgress { received: local, total, stage: .Downloading }
+    }
+    if plan == .Both {
+        if received < total {
+            return DownloadProgress { received, total, stage: .Downloading }
+        }
+        if received == total {
+            return DownloadProgress { received: total, total, stage: .Verifying }
+        }
+        return DownloadProgress { received: total, total, stage: .Done }
+    }
+    if received < total {
+        return DownloadProgress { received, total, stage: .Downloading }
+    }
+    DownloadProgress { received: total, total, stage: .Verifying }
+}
+
+priv fn download_bar_width(received: u64, total: u64) -> f32 {
+    if total == 0 || received == 0 {
+        return 0.0
+    }
+    if received >= total {
+        return DOWNLOAD_BAR_WIDTH
+    }
+    (received.to_f32() / total.to_f32()) * DOWNLOAD_BAR_WIDTH
+}
+
+priv fn download_progress_percent(progress: DownloadProgress) -> u64 {
+    if progress.total == 0 || progress.received == 0 {
+        return 0
+    }
+    if progress.received >= progress.total {
+        return 100
+    }
+    // Only an actual end of transfer can display 100%.
+    std.num.min(99u64, (progress.received * 100 + progress.total / 2) / progress.total)
+}
+
+priv fn download_stage_label(spanish: bool, stage: DownloadStage) -> str {
+    match stage {
+        .Waiting => view_tr(spanish, "En espera", "Waiting")
+        .Downloading => view_tr(spanish, "Descargando", "Downloading")
+        .Verifying => view_tr(spanish, "Verificando", "Verifying")
+        .Done => view_tr(spanish, "Verificado", "Verified")
+    }
+}
+
+priv fn download_stage_color(stage: DownloadStage) -> ui.Color {
+    match stage {
+        .Downloading | .Verifying => view_color_pink()
+        .Waiting | .Done => view_color_lime()
+    }
+}
+
+priv fn download_stage_bar_color(stage: DownloadStage) -> ui.Color {
+    match stage {
+        .Done => view_color_lime()
+        .Waiting | .Downloading | .Verifying => view_color_pink()
+    }
+}
+
+priv fn download_progress_summary(
+    spanish: bool, model: sin_audios.models.Model, progress: DownloadProgress,
+) -> str {
+    let name = download_model_name(model)
+    let stage = download_stage_label(spanish, progress.stage)
+    let percent = download_progress_percent(progress)
+    let got = download_size(progress.received)
+    let all = download_size(progress.total)
+    if spanish {
+        "${name}: ${stage}, ${percent}%, ${got} de ${all}"
+    } else {
+        "${name}: ${stage}, ${percent}%, ${got} of ${all}"
+    }
+}
+
+priv fn view_download_model_progress(
+    mut v: ui.View<Msg>, spanish: bool, key: str, model: sin_audios.models.Model, progress: DownloadProgress,
+) {
+    let name_ink = v.style(view_ink(15.0, FACE_ACTION, view_color_lime()))
+    let stage_ink = v.style(view_ink(13.0, FACE_ACTION, download_stage_color(progress.stage)))
+    let track_style = v.style(ui.Style.plain().with_bg(view_color_page()).with_radius(4.0))
+    let fill_style = v.style(ui.Style.plain().with_bg(download_stage_bar_color(progress.stage)).with_radius(4.0))
+    let width = download_bar_width(progress.received, progress.total)
+    let percent = download_progress_percent(progress)
+    let summary = download_progress_summary(spanish, model, progress)
+    let root_key = "model-${key}"
+    v.col(root_key, ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, gap: 8.0 }) { mut v =>
+        v.row("heading", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, gap: 16.0, align: ui.Align.Center, justify: ui.Justify.SpaceBetween }) { mut v =>
+            v.text("name", download_model_name(model), name_ink)
+            v.text("stage", download_stage_label(spanish, progress.stage), stage_ink)
+        }
+        v.row("bar", ui.Box { w: ui.Sizing.fixed(DOWNLOAD_BAR_WIDTH), h: ui.Sizing.fixed(8.0), style: track_style, gap: 0.0 }) { mut v =>
+            if width > 0.0 {
+                v.rect("fill", ui.Box { w: ui.Sizing.fixed(width), h: ui.Sizing.fixed(8.0), style: fill_style })
+                v.decorative()
+            }
+        }
+        v.describe_label(summary)
+        v.describe_range(percent.to_f32(), 0.0, 100.0)
+        view_panel_row(mut v, "bytes", "${download_size(progress.received)} / ${download_size(progress.total)}", "${percent}%")
+    }
+}
+
+/// Offer only the models in `plan`, with their pinned sizes and the total in the action.
+priv fn view_download_offer(mut v: ui.View<Msg>, spanish: bool, plan: sin_audios.models.DownloadPlan) {
+    view_title(mut v, view_tr(spanish, "Preparar la transcripción", "Set up transcription"))
+    view_paragraph(mut v, view_tr(spanish, "Solo se descargan los modelos necesarios. Cada uno se verifica antes de instalarse.", "Only the required models are downloaded. Each one is verified before installation."))
+    let box = v.style(ui.Style.plain().with_bg(view_color_panel()).with_radius(8.0))
+    let heading = v.style(view_ink(13.0, FACE_ACTION, view_color_lime()))
+    v.col("download-size", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, style: box, pad: ui.Insets.all(18.0), gap: 10.0 }) { mut v =>
+        v.text("heading", view_tr(spanish, "Modelos a descargar", "Models to download"), heading)
+        v.describe_heading()
+        if download_includes(plan, .Parakeet) {
+            view_panel_row(mut v, "parakeet", download_model_name(.Parakeet), download_size(sin_audios.models.Model.Parakeet.size()))
+        }
+        if download_includes(plan, .Silero) {
+            view_panel_row(mut v, "silero", download_model_name(.Silero), download_size(sin_audios.models.Model.Silero.size()))
+        }
+    }
+    let size = download_size(plan.size())
+    let label = view_tr(spanish, "Descargar (${size})", "Download (${size})")
+    v.row("actions", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, gap: 10.0, align: ui.Align.Center }) { mut v =>
+        view_primary_button(mut v, "download", label, Msg.Download)
+    }
+}
+
+/// Show real per-model byte progress and the current verification stage.
+priv fn view_download_progress(
+    mut v: ui.View<Msg>, spanish: bool, plan: sin_audios.models.DownloadPlan, received: u64,
+) {
+    view_title(mut v, download_title(spanish, plan, received))
+    let box = v.style(ui.Style.plain().with_bg(view_color_panel()).with_radius(8.0))
+    v.col("download-progress", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, style: box, pad: ui.Insets.all(18.0), gap: 14.0 }) { mut v =>
+        if download_includes(plan, .Parakeet) {
+            let progress = download_model_progress(plan, .Parakeet, received)
+            view_download_model_progress(mut v, spanish, "parakeet", .Parakeet, progress)
+        }
+        if download_includes(plan, .Silero) {
+            let progress = download_model_progress(plan, .Silero, received)
+            view_download_model_progress(mut v, spanish, "silero", .Silero, progress)
+        }
+    }
+    v.row("actions", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, gap: 10.0, align: ui.Align.Center }) { mut v =>
+        view_secondary_button(mut v, "stop", view_tr(spanish, "Detener", "Stop"), Msg.Stop)
+    }
+}

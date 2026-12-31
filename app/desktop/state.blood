@@ -1,0 +1,184 @@
+namespace sin_audios.desktop
+
+@derive(Copy, Eq)
+pub enum Phase {
+    Checking, BundleError, EngineError, ModelError
+    NeedDownload(sin_audios.models.DownloadPlan)
+    Downloading(sin_audios.models.DownloadPlan)
+    DownloadError(sin_audios.model_download.Failure)
+    Home, Scanning, InvalidFolder, Empty, AllExisting, Review
+    Running, Stopping, Stopped, WriteError, CleanupPending, Finished
+}
+
+pub enum Msg {
+    ToggleLanguage, ChooseFolder, Folder(str), PickerCancelled, PickerFailed
+    Start, Stop, Resume, Retry, Rescan, Download, Back, Tick
+    PreviousPage, NextPage, FollowCurrent
+}
+
+pub struct State {
+    pub spanish: bool = true
+    pub folder: str = ""
+    pub picking: bool = false
+    pub picker_failed: bool = false
+    pub phase: Phase = .Checking
+    pub total: u64 = 0
+    pub saved: u64 = 0
+    pub silence: u64 = 0
+    pub unreadable: u64 = 0
+    pub received: u64 = 0
+    priv stopping_download: bool = false
+    priv queue: Queue = Queue {}
+}
+
+priv enum Request {
+    Check
+    Discard
+    Download(sin_audios.models.DownloadPlan)
+    Scan(str)
+    Start
+    Resume
+}
+
+priv enum Update {
+    PhaseChanged(Phase)
+    Offer(sin_audios.models.DownloadPlan)
+    Reviewed(Queue)
+    Counts(sin_audios.batch.Progress)
+}
+
+priv fn busy(phase: Phase) -> bool {
+    match phase {
+        .Checking | .Scanning | .Downloading(_) | .Running | .Stopping => true
+        _ => false
+    }
+}
+
+priv fn can_choose_folder(phase: Phase) -> bool {
+    match phase {
+        .Home | .InvalidFolder | .Empty | .AllExisting | .Review => true
+        _ => false
+    }
+}
+
+/// Only an accepted selection can replace a previously reviewed folder.
+priv fn accept_folder(mut s: State, move path: str) -> Option<Request> {
+    s.picking = false
+    if !can_choose_folder(s.phase) || !sin_audios.windows_paths.is_drive_path(path) {
+        s.picker_failed = true
+        return .None
+    }
+    scan_request(mut s, move path)
+}
+
+priv fn scan_request(mut s: State, move path: str) -> Option<Request> {
+    s = State { spanish: s.spanish, folder: path, phase: .Scanning }
+    .Some(.Scan(s.folder.clone()))
+}
+
+/// Only explicit, currently visible actions may enqueue work.
+priv fn command(mut s: State, move msg: Msg) -> Option<Request> {
+    if s.picking {
+        match move msg {
+            .ToggleLanguage => s.spanish = !s.spanish
+            .PickerCancelled => s.picking = false
+            .PickerFailed => {
+                s.picking = false
+                s.picker_failed = true
+            }
+            .Folder(path) => return accept_folder(mut s, move path)
+            _ => {}
+        }
+        return .None
+    }
+    match move msg {
+        .ToggleLanguage => s.spanish = !s.spanish
+        .ChooseFolder if can_choose_folder(s.phase) => {
+            s.picker_failed = false
+            s.picking = true
+        }
+        .Start if s.phase == .Review && s.total > 0 => {
+            s.picker_failed = false
+            follow_current(mut s.queue)
+            s.phase = .Running
+            return .Some(.Start)
+        }
+        .Resume if can_resume(s) => {
+            follow_current(mut s.queue)
+            s.phase = .Running
+            return .Some(.Resume)
+        }
+        .Stop if s.phase == .Running || s.phase is .Downloading(_) => {
+            s.stopping_download = s.phase is .Downloading(_)
+            s.phase = .Stopping
+        }
+        .Retry if s.phase == .BundleError || s.phase == .EngineError || s.phase == .ModelError || s.phase is .DownloadError(_) => {
+            s.phase = .Checking
+            return .Some(.Check)
+        }
+        .Rescan if s.phase == .WriteError && sin_audios.windows_paths.is_drive_path(s.folder) => {
+            let folder = s.folder.clone()
+            return scan_request(mut s, move folder)
+        }
+        .Download => {
+            let .NeedDownload(plan) = s.phase else { return .None }
+            s.phase = .Downloading(plan)
+            s.received = 0
+            return .Some(.Download(plan))
+        }
+        .Back if can_go_back(s.phase) => {
+            s = State { spanish: s.spanish, phase: .Home }
+            return .Some(.Discard)
+        }
+        .PreviousPage if s.queue.page > 0 => {
+            s.queue.page -= 1
+            s.queue.follow = false
+        }
+        .NextPage if s.queue.page < last_page(s.queue) => {
+            s.queue.page += 1
+            s.queue.follow = false
+        }
+        .FollowCurrent if s.phase == .Running => follow_current(mut s.queue)
+        _ => {}
+    }
+    .None
+}
+
+priv fn apply(mut s: State, move update: Update) {
+    match move update {
+        .PhaseChanged(phase) => s.phase = phase
+        .Offer(plan) => {
+            s.phase = .NeedDownload(plan)
+            s.received = 0
+        }
+        .Reviewed(queue) => {
+            s.total = queue.rows.len() - queue.existing
+            s.saved = 0
+            s.silence = 0
+            s.unreadable = 0
+            s.phase = if queue.rows.is_empty() { .Empty } else if s.total == 0 { .AllExisting } else { .Review }
+            s.queue = queue
+        }
+        .Counts(progress) => record_progress(mut s, progress)
+    }
+}
+
+priv fn can_go_back(phase: Phase) -> bool {
+    match phase {
+        .Review | .AllExisting | .Finished | .WriteError | .CleanupPending | .Stopped => true
+        _ => false
+    }
+}
+
+priv fn can_resume(s: State) -> bool {
+    match s.phase {
+        .Stopped | .WriteError | .CleanupPending => completed(s) < s.total
+        _ => false
+    }
+}
+
+/// Repairing setup never starts work automatically or discards a partially saved batch.
+priv fn after_setup(move update: Update, pending: bool) -> Update {
+    if pending && update is .PhaseChanged(.Home) { return .PhaseChanged(.Stopped) }
+    update
+}

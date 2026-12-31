@@ -1,0 +1,30 @@
+namespace sin_audios.desktop
+
+/// Windows-only adapter for Blood #214. The worker never receives this service.
+/// Replace with ui.desktop.Host after the external consumer fix, not a text field.
+@target(os: "windows")
+pub extern service FolderPicker {
+    fn open(@ptr mut units: [u16], capacity: u32, spanish: u32) -> i32 = "sin_audios_pick_folder";
+}
+
+priv fn pick_folder(spanish: bool) -> Msg needs { FolderPicker } {
+    let units: [u16; 32_768] = [0; 32_768]
+    let capacity = units.len().to_u32()
+    let language: u32 = if spanish { 1 } else { 0 }
+    let result = FolderPicker.open(mut units, capacity, language)
+    decode_selection(units, result)
+}
+
+/// Reject malformed native replies before taking a slice. The reducer checks
+/// drive-path syntax; the worker checks the actual directory and output files.
+priv fn decode_selection(units: [u16], result: i32) -> Msg {
+    if result == 0 { return .PickerCancelled }
+    if result < 0 { return .PickerFailed }
+    let n = result.to_u64()
+    if n >= units.len() || units[n] != 0 { return .PickerFailed }
+    for i in 0..n {
+        if units[i] == 0 { return .PickerFailed }
+    }
+    let .Ok(path) = (try std.sys.utf16_slice_to_utf8(units[0..n])) else { return .PickerFailed }
+    .Folder(path)
+}

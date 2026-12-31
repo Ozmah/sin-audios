@@ -1,0 +1,43 @@
+namespace sin_audios.desktop
+
+priv fn view_divider(mut v: ui.View<Msg>, key: str) {
+    let rule = v.style(ui.Style.plain().with_bg(view_color_panel()))
+    v.rect(key, ui.Box { h: ui.Sizing.fixed(1.0), style: rule })
+}
+
+priv fn view_header(mut v: ui.View<Msg>, spanish: bool) {
+    let word = v.style(view_ink(16.0, FACE_HEADING, view_color_lime()))
+    v.row("header", ui.Box { h: ui.Sizing.fixed(55.0), gap: 12.0, align: .Center, pad: ui.Insets.xy(24.0, 0.0) }) { mut v =>
+        v.canvas_static("mark", ui.Size.new(32.0, 32.0), paint_mark)
+        v.decorative()
+        v.text("wordmark", "sin-audios", word)
+        v.space()
+        v.row("language", ui.Box { w: .Hug, gap: 2.0, align: .Center }) { mut v =>
+            view_language(mut v, "ES", "Español", spanish)
+            view_language(mut v, "EN", "English", !spanish)
+        }
+    }
+}
+
+priv fn view_language(mut v: ui.View<Msg>, code: str, name: str, selected: bool) {
+    let size = ui.Sizing.fixed(44.0)
+    let bg = if selected { view_color_panel() } else { view_color_page() }
+    let box = v.style(ui.Style.plain().with_bg(bg).with_radius(8.0).with_hover_bg(view_color_panel()))
+    let ink = v.style(view_ink(15.0, FACE_ACTION, view_color_lime()))
+    v.col(code, ui.Box { w: size, h: size, style: box, align: .Center, justify: .Center }) { mut v =>
+        v.text("label", code, ink)
+    }
+    if !selected { v.on_click(.ToggleLanguage) }
+    v.describe_label(name)
+}
+
+priv fn view_footer(mut v: ui.View<Msg>, spanish: bool) {
+    let ink = v.style(view_ink(13.0, FACE_BODY, view_color_lime()))
+    v.row("footer", ui.Box { h: ui.Sizing.fixed(51.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(24.0, 0.0) }) { mut v =>
+        v.canvas_static("lock", ui.Size.new(16.0, 16.0), paint_lock)
+        v.decorative()
+        v.text("local", view_tr(spanish, "Transcripción local con Hex", "Local transcription with Hex"), ink)
+        v.space()
+        v.text("originals", view_tr(spanish, "Los audios originales se conservan", "Original files stay unchanged"), ink)
+    }
+}

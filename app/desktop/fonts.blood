@@ -1,0 +1,16 @@
+namespace sin_audios.desktop
+
+// Each static weight needs its own user slot on both desktop backends.
+priv const FACE_HEADING: u8 = ui.FACE_USER
+priv const FACE_BODY: u8 = ui.FACE_USER + 1u8
+priv const FACE_ACTION: u8 = ui.FACE_USER + 2u8
+priv const FACE_COUNT: u8 = ui.FACE_USER + 3u8
+
+priv fn desktop_fonts(prefix: str) -> ui.app.FontSet {
+    let fonts = ui.app.FontSet.new()
+    fonts.add(FACE_HEADING, "${prefix}${sin_audios.fonts.SORA_SEMIBOLD}", ui.FACE_SEMIBOLD)
+    fonts.add(FACE_BODY, "${prefix}${sin_audios.fonts.ONEST_REGULAR}", ui.FACE_REGULAR)
+    fonts.add(FACE_ACTION, "${prefix}${sin_audios.fonts.ONEST_SEMIBOLD}", ui.FACE_SEMIBOLD)
+    fonts.add(FACE_COUNT, "${prefix}${sin_audios.fonts.PLEX_MEDIUM}", ui.FACE_MEDIUM)
+    fonts
+}

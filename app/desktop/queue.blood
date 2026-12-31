@@ -1,0 +1,81 @@
+namespace sin_audios.desktop
+
+priv const PAGE_SIZE: u64 = 4
+
+@derive(Copy, Eq)
+priv enum RowStatus { Pending, Existing, Saved, Silent, Unreadable }
+
+/// Basenames are for display only. Never reconstruct the worker's paths from them.
+priv struct QueueRow {
+    audio: str
+    txt: str
+    status: RowStatus = .Pending
+}
+
+priv struct Queue {
+    rows: Vec<QueueRow> = []
+    existing: u64 = 0
+    next: u64 = 0
+    page: u64 = 0
+    follow: bool = true
+}
+
+priv fn Queue.seek_pending(mut q: Queue) {
+    while q.next < q.rows.len() && q.rows[q.next].status == .Existing {
+        q.next += 1
+    }
+}
+
+priv fn follow_current(mut q: Queue) {
+    q.follow = true
+    if q.next < q.rows.len() { q.page = q.next / PAGE_SIZE }
+}
+
+priv fn last_page(q: Queue) -> u64 {
+    if q.rows.is_empty() { 0 } else { (q.rows.len() - 1) / PAGE_SIZE }
+}
+
+/// Build the display list before filtering. Never recalculate collision suffixes
+/// after skipping an existing TXT, even when two inputs share a basename.
+priv fn queue_for(review: sin_audios.audio_scan.Review) -> Option<Queue> {
+    let q = Queue {}
+    for row in review.rows {
+        let .Some(audio) = std.path.file_name_view_in(.Windows, row.audio) else { return .None }
+        let .Some(txt) = std.path.file_name_view_in(.Windows, row.txt) else { return .None }
+        let status: RowStatus = match row.target {
+            .Missing => .Pending
+            .Existing(stamp) => {
+                if stamp.path != row.txt { return .None }
+                q.existing += 1
+                .Existing
+            }
+            .Unsafe => return .None
+        }
+        q.rows.push(QueueRow { audio: audio.to_owned(), txt: txt.to_owned(), status })
+    }
+    if q.existing != review.existing_txt { return .None }
+    q.seek_pending()
+    .Some(q)
+}
+
+priv fn completed(s: State) -> u64 {
+    s.saved + s.silence + s.unreadable
+}
+
+/// The worker sends a FIFO snapshot after *every* step, including stops and
+/// failed writes. Only one advanced index can retire one non-existing row.
+priv fn record_progress(mut s: State, p: sin_audios.batch.Progress) {
+    if p.total != s.total || p.index > p.total || p.index != completed(s) + 1 ||
+        p.saved < s.saved || p.no_speech < s.silence || p.unreadable < s.unreadable ||
+        p.saved + p.no_speech + p.unreadable != p.index { return }
+    let index = s.queue.next
+    if index >= s.queue.rows.len() { return }
+    let status: RowStatus = if p.saved > s.saved { .Saved } else if p.no_speech > s.silence { .Silent } else { .Unreadable }
+    s.queue.rows[index].status = status
+    s.queue.next += 1
+    s.queue.seek_pending()
+    if s.queue.follow { follow_current(mut s.queue) }
+    s.saved = p.saved
+    s.silence = p.no_speech
+    s.unreadable = p.unreadable
+}

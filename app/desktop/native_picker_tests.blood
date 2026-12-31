@@ -1,0 +1,38 @@
+namespace sin_audios.desktop
+
+// Upstream reference adapter: keep this file in *_tests.blood and ui.desktop
+// in test_deps. Dropping the call from main alone does not exclude the C shim.
+// Blood 0.0.26 scans external C after preprocessing. On Windows SDK 26100,
+// desktop_win.c -> wchar.h -> Clang intrin.h introduces forbidden __asm__.
+// https://github.com/anomalyco/blood/issues/214
+// Production uses folder_picker.blood instead. See docs/development.md for
+// the migration criteria. This memory-host test does not exercise Win32.
+priv fn choose_folder(spanish: bool) -> Msg needs { ui.desktop.Host } {
+    let options = ui.desktop.OpenFileOptions {
+        title: .Some(view_tr(spanish, "Elige la carpeta con tus audios", "Choose your audio folder")),
+        prompt: .Some(view_tr(spanish, "Elegir carpeta", "Choose folder")),
+        can_choose_files: false, can_choose_directories: true, allows_multiple: false,
+    }
+    match (try ui.desktop.open_files(options)) {
+        .Ok(.Some(paths)) if paths.len() == 1 => .Folder(paths[0].clone())
+        .Ok(.None) => .PickerCancelled
+        _ => .PickerFailed
+    }
+}
+
+test "the dialog requests one directory and distinguishes cancellation from failure" {
+    provide { ui.desktop.Host.Memory } {
+        assert choose_folder(true) is .PickerCancelled
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["D:\\Notas de voz"]))
+        assert choose_folder(false) is .Folder(path) && path == "D:\\Notas de voz"
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["D:\\One", "D:\\Two"]))
+        assert choose_folder(false) is .PickerFailed
+        ui.desktop.MemoryDesktopCtrl.set_next_error(.Some(.Unsupported))
+        assert choose_folder(true) is .PickerFailed
+        let calls = ui.desktop.MemoryDesktopCtrl.open_calls()
+        assert calls.len() >= 2
+        assert calls[0].can_choose_directories && !calls[0].can_choose_files && !calls[0].allows_multiple
+        assert calls[0].prompt is .Some(es) && es == "Elegir carpeta"
+        assert calls[1].prompt is .Some(en) && en == "Choose folder"
+    }
+}
